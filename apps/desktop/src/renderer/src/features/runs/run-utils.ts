@@ -129,6 +129,39 @@ export function getDefaultSelectedTarget(run: Run | null): string | null {
   return run.steps[0]?.id ?? RUN_CONTEXT_TARGET;
 }
 
+export interface RunHydrationTransition {
+  nextHydratedRunId: string | null;
+  nextSelectedRun: Run | null | undefined;
+}
+
+/**
+ * Computes the next hydration ref and immediate Run state when selecting a Run.
+ * Clears `nextHydratedRunId` whenever a live `Run` snapshot is not provided so
+ * switching away and back to a previously live-hydrated Run always reloads from disk.
+ */
+export function getNextRunHydrationState(
+  runId: string | null,
+  liveRun?: Run,
+): RunHydrationTransition {
+  if (liveRun && runId === liveRun.id) {
+    return {
+      nextHydratedRunId: runId,
+      nextSelectedRun: liveRun,
+    };
+  }
+  return {
+    nextHydratedRunId: null,
+    nextSelectedRun: runId === null ? null : undefined,
+  };
+}
+
+export function shouldSkipRunFetch(
+  selectedRunId: string | null,
+  hydratedRunId: string | null,
+): boolean {
+  return selectedRunId !== null && hydratedRunId === selectedRunId;
+}
+
 export function getRunPriorSteps(
   steps: readonly RunStep[],
   beforeIndex?: number,

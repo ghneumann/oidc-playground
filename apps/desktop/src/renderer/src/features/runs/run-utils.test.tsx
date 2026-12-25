@@ -10,9 +10,11 @@ import {
   formatRelativeRunTime,
   formatRunStepProgress,
   getDefaultSelectedTarget,
+  getNextRunHydrationState,
   getRunExecutionCapabilities,
   getRunPriorSteps,
   resolveWaitingAuthorizeUrl,
+  shouldSkipRunFetch,
 } from './run-utils.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -185,6 +187,36 @@ describe('run-utils', () => {
       steps: [firstStep, { ...secondStep, status: 'running' }],
     });
     expect(getDefaultSelectedTarget(runningStepTwo)).toBe(secondStep.id);
+  });
+
+  it('clears hydratedRunIdRef on run switch so returning to a previously live-hydrated run reloads from disk', () => {
+    const runA = makeSampleRun({ id: '44444444-4444-4444-8444-444444444444' });
+    const runBId = '88888888-8888-4888-8888-888888888888';
+
+    // 1. Live push hydrates runA and effect consumes it
+    let hydrated = getNextRunHydrationState(runA.id, runA);
+    expect(hydrated.nextHydratedRunId).toBe(runA.id);
+    expect(hydrated.nextSelectedRun).toBe(runA);
+    expect(shouldSkipRunFetch(runA.id, hydrated.nextHydratedRunId)).toBe(true);
+
+    // 2. api.startRun resolves for runA again (selectedRunId unchanged -> hydrated stays runA.id)
+    hydrated = getNextRunHydrationState(runA.id, runA);
+    expect(hydrated.nextHydratedRunId).toBe(runA.id);
+
+    // 3. User switches to runB (no liveRun) -> MUST clear hydratedRunId
+    const switchToB = getNextRunHydrationState(runBId);
+    expect(switchToB.nextHydratedRunId).toBeNull();
+    expect(switchToB.nextSelectedRun).toBeUndefined();
+    expect(shouldSkipRunFetch(runBId, switchToB.nextHydratedRunId)).toBe(false);
+
+    // 4. User clicks back to runA -> MUST NOT skip fetch
+    const switchBackToA = getNextRunHydrationState(runA.id);
+    expect(switchBackToA.nextHydratedRunId).toBeNull();
+    expect(shouldSkipRunFetch(runA.id, switchBackToA.nextHydratedRunId)).toBe(false);
+
+    // 5. Clearing selection sets nextSelectedRun to null and clears hydratedRunId
+    const cleared = getNextRunHydrationState(null);
+    expect(cleared).toEqual({ nextHydratedRunId: null, nextSelectedRun: null });
   });
 
   it('computes execution capabilities for paused, waiting_callback, and completed runs', () => {

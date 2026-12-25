@@ -13,6 +13,7 @@ import { NoticeBanner } from './components/NoticeBanner.js';
 import { ClientEditor } from './features/clients/index.js';
 import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
 import { JwtScratchpadView, type RunInspectionTarget } from './features/inspector/index.js';
+import { getNextRunHydrationState, shouldSkipRunFetch } from './features/runs/run-utils.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
@@ -53,14 +54,12 @@ export function App() {
   const hydratedRunIdRef = useRef<string | null>(null);
 
   const handleSelectRun = useCallback((runId: string | null, liveRun?: Run) => {
-    setSelectedRunId(runId);
-    if (liveRun && runId === liveRun.id) {
-      hydratedRunIdRef.current = runId;
-      setSelectedRun(liveRun);
-    } else if (runId === null) {
-      hydratedRunIdRef.current = null;
-      setSelectedRun(null);
+    const transition = getNextRunHydrationState(runId, liveRun);
+    hydratedRunIdRef.current = transition.nextHydratedRunId;
+    if (transition.nextSelectedRun !== undefined) {
+      setSelectedRun(transition.nextSelectedRun);
     }
+    setSelectedRunId(runId);
   }, []);
 
   const handleToggleSidebarCollapsed = useCallback(() => {
@@ -139,13 +138,15 @@ export function App() {
 
   useEffect(() => {
     if (!selectedRunId) {
+      hydratedRunIdRef.current = null;
       setSelectedRun(null);
       return;
     }
-    if (hydratedRunIdRef.current === selectedRunId) {
+    if (shouldSkipRunFetch(selectedRunId, hydratedRunIdRef.current)) {
       hydratedRunIdRef.current = null;
       return;
     }
+    hydratedRunIdRef.current = null;
     let cancelled = false;
     void api
       .getRun(selectedRunId)

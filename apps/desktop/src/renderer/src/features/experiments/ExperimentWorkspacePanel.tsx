@@ -21,6 +21,7 @@ import {
   type RunLaunchKind,
   applyAuthorizeOpenModeToSteps,
   areExperimentDraftsEqual,
+  createBrowserUuid,
   createDefaultExperimentStep,
   duplicateExperimentStep,
   getPrimaryRunAction,
@@ -228,14 +229,12 @@ export function ExperimentWorkspacePanel({
   };
 
   const handleDuplicateStep = (index: number) => {
-    setSteps((prev) => {
-      const next = duplicateExperimentStep(prev, index);
-      const inserted = next[index + 1];
-      if (inserted) {
-        setExpandedStepIds((expPrev) => ({ ...expPrev, [inserted.id]: true }));
-      }
-      return next;
-    });
+    if (steps[index] === undefined) {
+      return;
+    }
+    const newStepId = createBrowserUuid();
+    setSteps((prev) => duplicateExperimentStep(prev, index, () => newStepId));
+    setExpandedStepIds((prev) => ({ ...prev, [newStepId]: true }));
     setNotice(null);
   };
 
