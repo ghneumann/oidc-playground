@@ -1,0 +1,26 @@
+{
+  "name": "oidc-playground",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first desktop OAuth 2.0 & OIDC experiment workbench",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": ["packages/*", "apps/*", "tests/mock-oidc-server"],
+  "scripts": {
+    "check": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/oauth-core --if-present && npm run build --workspace=@oidc-playground/callback-server --if-present && npm run build --workspace=@oidc-playground/storage --if-present && npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "build": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/oauth-core --if-present && npm run build --workspace=@oidc-playground/callback-server --if-present && npm run build --workspace=@oidc-playground/storage --if-present && npm run build --workspace=@oidc-playground/mock-oidc-server --if-present && npm run build --workspace=@oidc-playground/desktop --if-present",
+    "dev": "npm run dev --workspace=@oidc-playground/desktop",
+    "mock-idp": "npm run start --workspace=@oidc-playground/mock-oidc-server"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.4",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
