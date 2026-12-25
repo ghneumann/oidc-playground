@@ -1,17 +1,22 @@
 import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { CollapsibleStepCard } from './CollapsibleStepCard.js';
+import { ExperimentHeader } from './ExperimentHeader.js';
 import { ExperimentWorkspacePanel } from './ExperimentWorkspacePanel.js';
+import { NewExperimentModal } from './NewExperimentModal.js';
 import { ValueSourceField } from './ValueSourceField.js';
 import {
   applyAuthorizeOpenModeToSteps,
   applyStarterTemplate,
   createDefaultExperimentStep,
   duplicateExperimentStep,
+  getPrimaryRunAction,
   getPriorStepOptions,
   moveExperimentStep,
   normalizeStepConfig,
   removeExperimentStep,
+  summarizeStep,
   validateExperimentDraft,
 } from './step-utils.js';
 
@@ -176,9 +181,81 @@ describe('experiment step-utils', () => {
       expect(browserSteps[0].config.openMode).toBe('system_browser');
     }
   });
+
+  it('formats concise 1-line summaries for collapsed Builder step cards across all 4 step types', () => {
+    const gen = makeSeqIdGenerator();
+    const steps = applyStarterTemplate('full_oidc_refresh', {
+      defaultScopes: 'openid profile email',
+      generateId: gen,
+    });
+    const [auth, exchange, userinfo, refresh] = steps;
+    if (!auth || !exchange || !userinfo || !refresh) {
+      throw new Error('Expected 4 steps');
+    }
+
+    expect(summarizeStep(auth)).toBe('PKCE S256 · openid profile email');
+    if (auth.type === 'authorize') {
+      expect(
+        summarizeStep({
+          ...auth,
+          config: {
+            ...auth.config,
+            pkceMode: 'off',
+            openMode: 'copy_url',
+            prompt: 'login',
+            stateOverride: 'fixed-state',
+          },
+        }),
+      ).toBe('PKCE off · openid profile email · Copy URL · prompt=login · overrides');
+    }
+
+    expect(summarizeStep(exchange)).toBe('code: from context · verifier: from context');
+    if (exchange.type === 'token_exchange') {
+      const priorSteps = getPriorStepOptions(steps, 1);
+      expect(
+        summarizeStep(
+          {
+            ...exchange,
+            config: {
+              ...exchange.config,
+              code: { mode: 'from_context', fromStepId: auth.id },
+              codeVerifier: { mode: 'omit' },
+              redirectUriOverride: 'http://127.0.0.1:4999/other',
+            },
+          },
+          { priorSteps },
+        ),
+      ).toBe('code: from #1 · verifier: omitted · redirect override');
+    }
+
+    expect(summarizeStep(userinfo)).toBe('GET · token: from context');
+    if (userinfo.type === 'userinfo') {
+      expect(
+        summarizeStep({
+          ...userinfo,
+          config: { method: 'POST', accessToken: { mode: 'literal', value: 'tampered-token' } },
+        }),
+      ).toBe('POST · token: literal "tampered-token"');
+    }
+
+    expect(summarizeStep(refresh)).toBe('refresh_token: from context');
+    if (refresh.type === 'token_refresh') {
+      expect(
+        summarizeStep({
+          ...refresh,
+          config: { ...refresh.config, scope: 'openid' },
+        }),
+      ).toBe('refresh_token: from context · scope: openid');
+    }
+  });
+
+  it('maps experiment defaultExecutionMode to primary Run split button action', () => {
+    expect(getPrimaryRunAction('auto')).toBe('browser');
+    expect(getPrimaryRunAction('step_by_step')).toBe('step_by_step');
+  });
 });
 
-describe('ValueSourceField & ExperimentWorkspacePanel SSR rendering', () => {
+describe('Wave 4 Experiment UX SSR rendering', () => {
   it('renders ValueSourceField across from_context, literal, and omit modes', () => {
     const prior = [
       {
@@ -221,7 +298,121 @@ describe('ValueSourceField & ExperimentWorkspacePanel SSR rendering', () => {
     expect(omitHtml).toContain('omitted');
   });
 
-  it('renders ExperimentWorkspacePanel with templates, execution bar, and all 4 v1 step editors', () => {
+  it('renders NewExperimentModal with all 3 visual starter template cards and step chips', () => {
+    const closedHtml = renderToStaticMarkup(
+      <NewExperimentModal
+        open={false}
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        defaultName="New Experiment"
+        onCreated={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(closedHtml).toBe('');
+
+    const openHtml = renderToStaticMarkup(
+      <NewExperimentModal
+        open={true}
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        defaultName="PKCE Flow Test"
+        onCreated={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(openHtml).toContain('<dialog');
+    expect(openHtml).toContain('New Experiment');
+    expect(openHtml).toContain('PKCE Flow Test');
+    expect(openHtml).toContain('Auth Code + PKCE');
+    expect(openHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
+    expect(openHtml).toContain('Blank Experiment');
+    expect(openHtml).toContain('Authorize');
+    expect(openHtml).toContain('Token Exchange');
+    expect(openHtml).toContain('UserInfo');
+    expect(openHtml).toContain('Token Refresh');
+    expect(openHtml).toContain('Create Experiment');
+  });
+
+  it('renders ExperimentHeader with segmented Builder | Runs (N) switch and Run split menu', () => {
+    const html = renderToStaticMarkup(
+      <ExperimentHeader
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        experimentName="Full OIDC Flow"
+        defaultExecutionMode="auto"
+        mode="builder"
+        runCount={3}
+        isDirty={true}
+        defaultMenuOpen={true}
+        onModeChange={vi.fn()}
+        onLaunchRun={vi.fn()}
+      />,
+    );
+
+    expect(html).toContain('Local Mock IdP');
+    expect(html).toContain('Demo Client');
+    expect(html).toContain('Full OIDC Flow');
+    expect(html).toContain('Unsaved');
+    expect(html).toContain('Builder');
+    expect(html).toContain('Runs');
+    expect(html).toContain('>3<');
+    expect(html).toContain('More run options');
+    expect(html).toContain('Run All (Browser)');
+    expect(html).toContain('Run &amp; Copy URL (Incognito)');
+    expect(html).toContain('Run Step-by-Step');
+  });
+
+  it('renders CollapsibleStepCard concisely when collapsed and with StepConfigEditor when expanded', () => {
+    const steps = applyStarterTemplate('auth_code_pkce', {
+      defaultScopes: 'openid profile',
+      generateId: makeSeqIdGenerator(),
+    });
+    const exchangeStep = steps[1];
+    if (!exchangeStep) {
+      throw new Error('Expected token_exchange step');
+    }
+
+    const collapsedHtml = renderToStaticMarkup(
+      <CollapsibleStepCard
+        step={exchangeStep}
+        index={1}
+        totalSteps={2}
+        expanded={false}
+        client={SAMPLE_CLIENT}
+        priorSteps={getPriorStepOptions(steps, 1)}
+        onToggleExpand={vi.fn()}
+        onUpdate={vi.fn()}
+        onMove={vi.fn()}
+        onDuplicate={vi.fn()}
+        onRemove={vi.fn()}
+      />,
+    );
+    expect(collapsedHtml).toContain('Token Exchange');
+    expect(collapsedHtml).toContain('code: from context · verifier: from context');
+    expect(collapsedHtml).not.toContain('Authorization Code (code)');
+
+    const expandedHtml = renderToStaticMarkup(
+      <CollapsibleStepCard
+        step={exchangeStep}
+        index={1}
+        totalSteps={2}
+        expanded={true}
+        client={SAMPLE_CLIENT}
+        priorSteps={getPriorStepOptions(steps, 1)}
+        onToggleExpand={vi.fn()}
+        onUpdate={vi.fn()}
+        onMove={vi.fn()}
+        onDuplicate={vi.fn()}
+        onRemove={vi.fn()}
+      />,
+    );
+    expect(expandedHtml).toContain('Continue on error');
+    expect(expandedHtml).toContain('Authorization Code (code)');
+    expect(expandedHtml).toContain('PKCE Code Verifier (code_verifier)');
+  });
+
+  it('renders ExperimentWorkspacePanel in calm Builder mode without Starter Templates or Run Inspector', () => {
     const steps = applyStarterTemplate('full_oidc_refresh', {
       defaultScopes: SAMPLE_CLIENT.defaultScopes,
       generateId: makeSeqIdGenerator(),
@@ -239,30 +430,60 @@ describe('ValueSourceField & ExperimentWorkspacePanel SSR rendering', () => {
       updatedAt: NOW,
     };
 
-    const html = renderToStaticMarkup(
+    const builderHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
         experiment={experiment}
-        activeRun={null}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        initialMode="builder"
         onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
         onExperimentChanged={vi.fn()}
         onExperimentDeleted={vi.fn()}
       />,
     );
 
-    expect(html).toContain('Full OIDC Flow');
-    expect(html).toContain('Run All (Browser)');
-    expect(html).toContain('Run &amp; Copy URL (Incognito)');
-    expect(html).toContain('Run Step-by-Step');
-    expect(html).toContain('Duplicate Experiment');
-    expect(html).toContain('Starter Templates');
-    expect(html).toContain('Auth Code + PKCE');
-    expect(html).toContain('Auth Code + PKCE + UserInfo + Refresh');
-    expect(html).toContain('Blank Experiment');
-    expect(html).toContain('Negative Testing Overrides');
-    expect(html).toContain('Authorization Code (code)');
-    expect(html).toContain('Access Token (Bearer)');
-    expect(html).toContain('Refresh Token (refresh_token)');
+    expect(builderHtml).toContain('Full OIDC Flow');
+    expect(builderHtml).toContain('Builder');
+    expect(builderHtml).toContain('Runs');
+    expect(builderHtml).toContain('Step Pipeline');
+    expect(builderHtml).toContain('PKCE S256 · openid profile email offline_access');
+    expect(builderHtml).toContain('code: from context · verifier: from context');
+    expect(builderHtml).toContain('GET · token: from context');
+    expect(builderHtml).toContain('refresh_token: from context');
+    expect(builderHtml).toContain('Duplicate');
+    expect(builderHtml).toContain('Delete');
+    // Starter Templates and Wave 3 placeholders are completely removed from Builder
+    expect(builderHtml).not.toContain('Starter Templates');
+    expect(builderHtml).not.toContain('data-slot');
+    expect(builderHtml).not.toContain('Run Context / Latest Tokens');
+
+    const runsHtml = renderToStaticMarkup(
+      <ExperimentWorkspacePanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        experiment={experiment}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        initialMode="runs"
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
+        onExperimentChanged={vi.fn()}
+        onExperimentDeleted={vi.fn()}
+      />,
+    );
+
+    expect(runsHtml).toContain('History');
+    expect(runsHtml).toContain('Step Timeline');
+    expect(runsHtml).toContain('Step Inspector');
+    expect(runsHtml).toContain('Run Again');
   });
 });

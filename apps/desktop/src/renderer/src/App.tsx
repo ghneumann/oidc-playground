@@ -7,19 +7,20 @@ import type {
   Server,
 } from '@oidc-playground/shared';
 import { Plus, Server as ServerIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from './components/EmptyState.js';
 import { NoticeBanner } from './components/NoticeBanner.js';
 import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel } from './features/experiments/index.js';
-import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index.js';
-import { RunTimelinePanel } from './features/runs/index.js';
+import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
+import { JwtScratchpadView, type RunInspectionTarget } from './features/inspector/index.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
   type ActiveWorkspaceView,
   WorkspaceSidebar,
   getNextDefaultExperimentName,
+  readSidebarCollapsed,
+  writeSidebarCollapsed,
 } from './features/workspace/index.js';
 import { api, getErrorMessage } from './lib/api.js';
 
@@ -32,19 +33,43 @@ export function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed());
   const [activeView, setActiveView] = useState<ActiveWorkspaceView>('server');
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [selectedExperimentId, setSelectedExperimentId] = useState<string | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  const [selectedStepId, setSelectedStepId] = useState<RunInspectionTarget>(null);
 
   const [isCreatingServer, setIsCreatingServer] = useState(false);
   const [creatingClientForServerId, setCreatingClientForServerId] = useState<string | null>(null);
-  const [busyExperimentClientId, setBusyExperimentClientId] = useState<string | null>(null);
+  const [newExperimentTarget, setNewExperimentTarget] = useState<{
+    serverId: string;
+    clientId: string;
+  } | null>(null);
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
+  const hydratedRunIdRef = useRef<string | null>(null);
+
+  const handleSelectRun = useCallback((runId: string | null, liveRun?: Run) => {
+    setSelectedRunId(runId);
+    if (liveRun && runId === liveRun.id) {
+      hydratedRunIdRef.current = runId;
+      setSelectedRun(liveRun);
+    } else if (runId === null) {
+      hydratedRunIdRef.current = null;
+      setSelectedRun(null);
+    }
+  }, []);
+
+  const handleToggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      writeSidebarCollapsed(next);
+      return next;
+    });
+  }, []);
 
   const loadWorkspace = useCallback(async (preserveSelection = true) => {
     setLoadingWorkspace(true);
@@ -65,6 +90,7 @@ export function App() {
       if (!preserveSelection) {
         setIsCreatingServer(false);
         setCreatingClientForServerId(null);
+        setNewExperimentTarget(null);
         setSelectedServerId(nextServers[0]?.id ?? null);
         setSelectedClientId(null);
         setSelectedExperimentId(null);
@@ -114,6 +140,10 @@ export function App() {
   useEffect(() => {
     if (!selectedRunId) {
       setSelectedRun(null);
+      return;
+    }
+    if (hydratedRunIdRef.current === selectedRunId) {
+      hydratedRunIdRef.current = null;
       return;
     }
     let cancelled = false;
@@ -186,6 +216,30 @@ export function App() {
     [servers, creatingClientForServerId],
   );
 
+  const modalServer = useMemo(
+    () =>
+      newExperimentTarget
+        ? (servers.find((s) => s.id === newExperimentTarget.serverId) ?? null)
+        : null,
+    [servers, newExperimentTarget],
+  );
+  const modalClient = useMemo(
+    () =>
+      newExperimentTarget
+        ? (clients.find((c) => c.id === newExperimentTarget.clientId) ?? null)
+        : null,
+    [clients, newExperimentTarget],
+  );
+  const modalDefaultExperimentName = useMemo(() => {
+    if (!newExperimentTarget) {
+      return 'New Experiment';
+    }
+    const clientExperiments = experiments.filter(
+      (exp) => exp.clientId === newExperimentTarget.clientId,
+    );
+    return getNextDefaultExperimentName(clientExperiments);
+  }, [experiments, newExperimentTarget]);
+
   const handleSelectServer = (serverId: string) => {
     setActiveView('server');
     setIsCreatingServer(false);
@@ -237,24 +291,24 @@ export function App() {
     setSelectedExperimentId(null);
   };
 
-  const handleCreateDefaultExperiment = async (serverId: string, clientId: string) => {
-    setBusyExperimentClientId(clientId);
+  const handleStartCreateExperiment = (serverId: string, clientId: string) => {
     setWorkspaceError(null);
-    try {
-      const clientExperiments = experiments.filter((exp) => exp.clientId === clientId);
-      const created = await api.createExperiment({
-        clientId,
-        name: getNextDefaultExperimentName(clientExperiments),
-        description: '',
-        defaultExecutionMode: 'auto',
-        steps: [],
-      });
-      setExperiments((prev) => [...prev, created]);
-      handleSelectExperiment(serverId, clientId, created.id);
-    } catch (err) {
-      setWorkspaceError(getErrorMessage(err));
-    } finally {
-      setBusyExperimentClientId(null);
+    setNewExperimentTarget({ serverId, clientId });
+  };
+
+  const handleExperimentCreated = (created: Experiment) => {
+    const parentClient = clients.find((c) => c.id === created.clientId) ?? null;
+    const serverId = parentClient?.serverId ?? newExperimentTarget?.serverId ?? selectedServerId;
+
+    setExperiments((prev) =>
+      prev.some((existing) => existing.id === created.id)
+        ? prev.map((existing) => (existing.id === created.id ? created : existing))
+        : [...prev, created],
+    );
+    setNewExperimentTarget(null);
+
+    if (serverId) {
+      handleSelectExperiment(serverId, created.clientId, created.id);
     }
   };
 
@@ -318,7 +372,8 @@ export function App() {
     setActiveView(selectedClientId ? 'client' : 'server');
   };
 
-  const showInspectorPane =
+  const isExperimentViewActive =
+    !loadingWorkspace &&
     activeView === 'experiment' &&
     selectedServer !== null &&
     selectedClient !== null &&
@@ -337,15 +392,14 @@ export function App() {
         selectedExperimentId={selectedExperimentId}
         isCreatingServer={isCreatingServer}
         creatingClientForServerId={creatingClientForServerId}
-        busyExperimentClientId={busyExperimentClientId}
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={handleToggleSidebarCollapsed}
         onSelectServer={handleSelectServer}
         onSelectClient={handleSelectClient}
         onSelectExperiment={handleSelectExperiment}
         onStartCreateServer={handleStartCreateServer}
         onStartCreateClient={handleStartCreateClient}
-        onCreateDefaultExperiment={(serverId, clientId) =>
-          void handleCreateDefaultExperiment(serverId, clientId)
-        }
+        onStartCreateExperiment={handleStartCreateExperiment}
         onSelectView={(view) => {
           setIsCreatingServer(false);
           setCreatingClientForServerId(null);
@@ -353,135 +407,131 @@ export function App() {
         }}
       />
 
-      <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-        {workspaceError ? (
-          <NoticeBanner tone="danger" title="Workspace error" className="mb-5">
-            {workspaceError}
-          </NoticeBanner>
-        ) : null}
+      {isExperimentViewActive && selectedServer && selectedClient && selectedExperiment ? (
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {workspaceError ? (
+            <div className="shrink-0 px-5 pt-4">
+              <NoticeBanner tone="danger" title="Workspace error">
+                {workspaceError}
+              </NoticeBanner>
+            </div>
+          ) : null}
 
-        {loadingWorkspace ? (
-          <div className="flex h-full items-center justify-center text-sm text-slate-400">
-            Loading workspace…
-          </div>
-        ) : activeView === 'settings' ? (
-          <SettingsView
-            keychainStatus={keychainStatus}
-            onRefreshKeychainStatus={async () => {
-              const next = await api.getKeychainStatus();
-              setKeychainStatus(next);
-            }}
-            onWorkspaceImported={() => loadWorkspace(false)}
-          />
-        ) : activeView === 'jwt_scratchpad' ? (
-          <JwtScratchpadView servers={servers} />
-        ) : activeView === 'server' && isCreatingServer ? (
-          <ServerEditor
-            key="new-server"
-            server={null}
-            onCreated={handleServerCreated}
-            onUpdated={handleServerUpdated}
-            onDeleted={handleServerDeleted}
-            onCancelCreate={() => {
-              setIsCreatingServer(false);
-              setSelectedServerId(servers[0]?.id ?? null);
-            }}
-          />
-        ) : activeView === 'server' && selectedServer ? (
-          <ServerEditor
-            key={selectedServer.id}
-            server={selectedServer}
-            clientCount={clients.filter((c) => c.serverId === selectedServer.id).length}
-            onCreated={handleServerCreated}
-            onUpdated={handleServerUpdated}
-            onDeleted={handleServerDeleted}
-          />
-        ) : activeView === 'client' && creatingClientForServerId && clientCreatingServer ? (
-          <ClientEditor
-            key={`new-client-${clientCreatingServer.id}`}
-            server={clientCreatingServer}
-            client={null}
-            keychainStatus={keychainStatus}
-            onCreated={handleClientCreated}
-            onUpdated={handleClientUpdated}
-            onDeleted={handleClientDeleted}
-            onCancelCreate={() => {
-              setCreatingClientForServerId(null);
-              setActiveView('server');
-            }}
-          />
-        ) : activeView === 'client' && selectedServer && selectedClient ? (
-          <ClientEditor
-            key={selectedClient.id}
+          <ExperimentWorkspacePanel
+            key={selectedExperiment.id}
             server={selectedServer}
             client={selectedClient}
-            experimentCount={experiments.filter((e) => e.clientId === selectedClient.id).length}
-            keychainStatus={keychainStatus}
-            onCreated={handleClientCreated}
-            onUpdated={handleClientUpdated}
-            onDeleted={handleClientDeleted}
-          />
-        ) : activeView === 'experiment' &&
-          selectedServer &&
-          selectedClient &&
-          selectedExperiment ? (
-          <div className="mx-auto max-w-5xl space-y-5">
-            <ExperimentWorkspacePanel
-              key={selectedExperiment.id}
-              server={selectedServer}
-              client={selectedClient}
-              experiment={selectedExperiment}
-              activeRun={selectedRun}
-              onSelectRun={setSelectedRunId}
-              onExperimentChanged={handleExperimentChanged}
-              onExperimentDeleted={handleExperimentDeleted}
-            />
-            <RunTimelinePanel
-              server={selectedServer}
-              client={selectedClient}
-              experiment={selectedExperiment}
-              runs={runs}
-              selectedRun={selectedRun}
-              selectedStepId={selectedStepId}
-              onSelectRun={setSelectedRunId}
-              onSelectStep={setSelectedStepId}
-              onRunsChanged={() => loadRunsForExperiment(selectedExperiment.id)}
-            />
-          </div>
-        ) : (
-          <div className="mx-auto mt-12 max-w-xl">
-            <EmptyState
-              icon={<ServerIcon className="h-5 w-5 text-sky-400" aria-hidden="true" />}
-              title="Welcome to OIDC Playground"
-              description="Create an OIDC Authorization Server to fetch its discovery document, configure OAuth clients, and run interactive protocol experiments."
-              actions={
-                <button
-                  type="button"
-                  onClick={handleStartCreateServer}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  <span>New Server</span>
-                </button>
-              }
-            />
-          </div>
-        )}
-      </main>
-
-      {showInspectorPane && selectedServer && selectedClient ? (
-        <aside
-          aria-label="Run inspector"
-          className="h-full w-96 shrink-0 overflow-y-auto border-l border-slate-800 bg-slate-950/80"
-        >
-          <RunInspectorPanel
-            server={selectedServer}
-            client={selectedClient}
-            run={selectedRun}
+            experiment={selectedExperiment}
+            runs={runs}
+            selectedRun={selectedRun}
             selectedStepId={selectedStepId}
+            onSelectRun={handleSelectRun}
+            onSelectStep={setSelectedStepId}
+            onRunsChanged={() => loadRunsForExperiment(selectedExperiment.id)}
+            onExperimentCreated={handleExperimentCreated}
+            onExperimentChanged={handleExperimentChanged}
+            onExperimentDeleted={handleExperimentDeleted}
           />
-        </aside>
-      ) : null}
+        </main>
+      ) : (
+        <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          {workspaceError ? (
+            <NoticeBanner tone="danger" title="Workspace error" className="mb-5">
+              {workspaceError}
+            </NoticeBanner>
+          ) : null}
+
+          {loadingWorkspace ? (
+            <div className="flex h-full items-center justify-center text-sm text-slate-400">
+              Loading workspace…
+            </div>
+          ) : activeView === 'settings' ? (
+            <SettingsView
+              keychainStatus={keychainStatus}
+              onRefreshKeychainStatus={async () => {
+                const next = await api.getKeychainStatus();
+                setKeychainStatus(next);
+              }}
+              onWorkspaceImported={() => loadWorkspace(false)}
+            />
+          ) : activeView === 'jwt_scratchpad' ? (
+            <JwtScratchpadView servers={servers} />
+          ) : activeView === 'server' && isCreatingServer ? (
+            <ServerEditor
+              key="new-server"
+              server={null}
+              onCreated={handleServerCreated}
+              onUpdated={handleServerUpdated}
+              onDeleted={handleServerDeleted}
+              onCancelCreate={() => {
+                setIsCreatingServer(false);
+                setSelectedServerId(servers[0]?.id ?? null);
+              }}
+            />
+          ) : activeView === 'server' && selectedServer ? (
+            <ServerEditor
+              key={selectedServer.id}
+              server={selectedServer}
+              clientCount={clients.filter((c) => c.serverId === selectedServer.id).length}
+              onCreated={handleServerCreated}
+              onUpdated={handleServerUpdated}
+              onDeleted={handleServerDeleted}
+            />
+          ) : activeView === 'client' && creatingClientForServerId && clientCreatingServer ? (
+            <ClientEditor
+              key={`new-client-${clientCreatingServer.id}`}
+              server={clientCreatingServer}
+              client={null}
+              keychainStatus={keychainStatus}
+              onCreated={handleClientCreated}
+              onUpdated={handleClientUpdated}
+              onDeleted={handleClientDeleted}
+              onCancelCreate={() => {
+                setCreatingClientForServerId(null);
+                setActiveView('server');
+              }}
+            />
+          ) : activeView === 'client' && selectedServer && selectedClient ? (
+            <ClientEditor
+              key={selectedClient.id}
+              server={selectedServer}
+              client={selectedClient}
+              experimentCount={experiments.filter((e) => e.clientId === selectedClient.id).length}
+              keychainStatus={keychainStatus}
+              onCreated={handleClientCreated}
+              onUpdated={handleClientUpdated}
+              onDeleted={handleClientDeleted}
+            />
+          ) : (
+            <div className="mx-auto mt-12 max-w-xl">
+              <EmptyState
+                icon={<ServerIcon className="h-5 w-5 text-sky-400" aria-hidden="true" />}
+                title="Welcome to OIDC Playground"
+                description="Create an OIDC Authorization Server to fetch its discovery document, configure OAuth clients, and run interactive protocol experiments."
+                actions={
+                  <button
+                    type="button"
+                    onClick={handleStartCreateServer}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    <span>New Server</span>
+                  </button>
+                }
+              />
+            </div>
+          )}
+        </main>
+      )}
+
+      <NewExperimentModal
+        open={newExperimentTarget !== null}
+        server={modalServer}
+        client={modalClient}
+        defaultName={modalDefaultExperimentName}
+        onCreated={handleExperimentCreated}
+        onCancel={() => setNewExperimentTarget(null)}
+      />
     </div>
   );
 }

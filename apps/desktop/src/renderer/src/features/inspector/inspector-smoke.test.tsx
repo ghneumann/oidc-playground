@@ -3,6 +3,7 @@ import type {
   HttpTrace,
   JwtInspectionResult,
   Run,
+  RunStep,
   Server,
 } from '@oidc-playground/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -12,6 +13,8 @@ import { JwtInspectionView } from './JwtInspectionView.js';
 import { JwtScratchpadView } from './JwtScratchpadView.js';
 import { RunInspectorPanel } from './RunInspectorPanel.js';
 import { applyExpectedClientIdChecks } from './jwt-client-checks.js';
+import { RUN_CONTEXT_TARGET, getContextualInspectorTabs } from './step-inspector-utils.js';
+import { resolveStepOwnTokens } from './token-utils.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const EXP_EPOCH = 1_767_225_900; // 2026-01-01T00:05:00.000Z
@@ -50,7 +53,40 @@ const SAMPLE_CLIENT: ClientDTO = {
   updatedAt: NOW,
 };
 
-const SAMPLE_TRACE: HttpTrace = {
+const AUTHORIZE_STEP: RunStep = {
+  id: 'aaaa1111-1111-4111-8111-111111111111',
+  experimentStepId: 'bbbb1111-1111-4111-8111-111111111111',
+  origin: 'template',
+  position: 0,
+  name: 'Authorize (PKCE)',
+  enabled: true,
+  continueOnError: false,
+  type: 'authorize',
+  configSnapshot: {
+    scopes: 'openid profile email',
+    pkceMode: 'S256',
+    extraAuthParams: {},
+    openMode: 'system_browser',
+  },
+  status: 'succeeded',
+  inputsResolved: { scope: 'openid profile email' },
+  outputs: {
+    code: 'auth-code-xyz',
+    state: 'state-123',
+    stateMatched: true,
+    nonce: 'nonce-456',
+    codeVerifier: 'verifier-secret-value',
+    codeChallenge: 'challenge-hashed-value',
+    authorizeUrl: 'http://127.0.0.1:4900/authorize?client_id=demo-client&state=state-123',
+    callbackParams: { code: 'auth-code-xyz', state: 'state-123', iss: 'http://127.0.0.1:4900' },
+  },
+  errorMessage: null,
+  traceIds: [],
+  startedAt: NOW,
+  completedAt: NOW,
+};
+
+const TOKEN_EXCHANGE_TRACE: HttpTrace = {
   id: '55555555-5555-4555-8555-555555555555',
   runId: '44444444-4444-4444-8444-444444444444',
   runStepId: 'aaaa2222-2222-4222-8222-222222222222',
@@ -69,6 +105,80 @@ const SAMPLE_TRACE: HttpTrace = {
   createdAt: NOW,
 };
 
+const TOKEN_EXCHANGE_STEP: RunStep = {
+  id: 'aaaa2222-2222-4222-8222-222222222222',
+  experimentStepId: 'bbbb2222-2222-4222-8222-222222222222',
+  origin: 'template',
+  position: 1,
+  name: 'Token Exchange',
+  enabled: true,
+  continueOnError: false,
+  type: 'token_exchange',
+  configSnapshot: {
+    code: { mode: 'from_context' },
+    codeVerifier: { mode: 'from_context' },
+    extraTokenParams: {},
+  },
+  status: 'succeeded',
+  inputsResolved: { grant_type: 'authorization_code' },
+  outputs: { idToken: 'header.payload.signature', accessToken: 'at-1' },
+  errorMessage: null,
+  traceIds: [TOKEN_EXCHANGE_TRACE.id],
+  startedAt: NOW,
+  completedAt: NOW,
+};
+
+const USERINFO_STEP: RunStep = {
+  id: 'aaaa3333-3333-4333-8333-333333333333',
+  experimentStepId: 'bbbb3333-3333-4333-8333-333333333333',
+  origin: 'template',
+  position: 2,
+  name: 'Fetch UserInfo',
+  enabled: true,
+  continueOnError: false,
+  type: 'userinfo',
+  configSnapshot: {
+    method: 'GET',
+    accessToken: { mode: 'from_context' },
+  },
+  status: 'succeeded',
+  inputsResolved: { method: 'GET' },
+  outputs: {
+    userinfo: {
+      sub: 'user-42',
+      name: 'Ada Lovelace',
+      email: 'ada@example.test',
+      email_verified: true,
+    },
+  },
+  errorMessage: null,
+  traceIds: [],
+  startedAt: NOW,
+  completedAt: NOW,
+};
+
+const REFRESH_STEP: RunStep = {
+  id: 'aaaa4444-4444-4444-8444-444444444444',
+  experimentStepId: null,
+  origin: 'ad_hoc',
+  position: 3,
+  name: 'Refresh Token (Ad-hoc)',
+  enabled: true,
+  continueOnError: false,
+  type: 'token_refresh',
+  configSnapshot: {
+    refreshToken: { mode: 'from_context' },
+    extraTokenParams: {},
+  },
+  status: 'succeeded',
+  inputsResolved: { grant_type: 'refresh_token' },
+  outputs: { accessToken: 'refreshed-access-token' },
+  errorMessage: null,
+  traceIds: [],
+  startedAt: NOW,
+  completedAt: NOW,
+};
+
 const SAMPLE_RUN: Run = {
   schemaVersion: 1,
   id: '44444444-4444-4444-8444-444444444444',
@@ -79,34 +189,12 @@ const SAMPLE_RUN: Run = {
   status: 'completed',
   context: {
     idToken: 'header.payload.signature',
-    accessToken: 'opaque-access-token',
+    accessToken: 'refreshed-access-token',
+    refreshToken: 'rt-1',
     stepOutputs: {},
   },
-  steps: [
-    {
-      id: 'aaaa2222-2222-4222-8222-222222222222',
-      experimentStepId: 'bbbb2222-2222-4222-8222-222222222222',
-      origin: 'template',
-      position: 0,
-      name: 'Token Exchange',
-      enabled: true,
-      continueOnError: false,
-      type: 'token_exchange',
-      configSnapshot: {
-        code: { mode: 'from_context' },
-        codeVerifier: { mode: 'from_context' },
-        extraTokenParams: {},
-      },
-      status: 'succeeded',
-      inputsResolved: { grant_type: 'authorization_code' },
-      outputs: { idToken: 'header.payload.signature' },
-      errorMessage: null,
-      traceIds: [SAMPLE_TRACE.id],
-      startedAt: NOW,
-      completedAt: NOW,
-    },
-  ],
-  traces: [SAMPLE_TRACE],
+  steps: [AUTHORIZE_STEP, TOKEN_EXCHANGE_STEP, USERINFO_STEP, REFRESH_STEP],
+  traces: [TOKEN_EXCHANGE_TRACE],
   startedAt: NOW,
   completedAt: NOW,
 };
@@ -145,8 +233,47 @@ const SAMPLE_JWT_RESULT: JwtInspectionResult = {
   error: null,
 };
 
+describe('contextual step inspector tab mapping & token isolation', () => {
+  it('maps each step type and run_context strictly to its contextual tabs', () => {
+    expect(getContextualInspectorTabs({ kind: 'step', step: TOKEN_EXCHANGE_STEP }, 1)).toEqual([
+      { id: 'tokens', label: 'Tokens' },
+      { id: 'http', label: 'HTTP', count: 1 },
+      { id: 'inputs_outputs', label: 'Inputs & Outputs' },
+    ]);
+
+    expect(getContextualInspectorTabs({ kind: 'step', step: REFRESH_STEP }, 0)).toEqual([
+      { id: 'tokens', label: 'Tokens' },
+      { id: 'http', label: 'HTTP', count: 0 },
+      { id: 'inputs_outputs', label: 'Inputs & Outputs' },
+    ]);
+
+    expect(getContextualInspectorTabs({ kind: 'step', step: AUTHORIZE_STEP }, 0)).toEqual([
+      { id: 'callback_params', label: 'Callback & Params' },
+      { id: 'inputs_outputs', label: 'Inputs & Outputs' },
+    ]);
+
+    expect(getContextualInspectorTabs({ kind: 'step', step: USERINFO_STEP }, 1)).toEqual([
+      { id: 'claims_response', label: 'Claims Response' },
+      { id: 'http', label: 'HTTP', count: 1 },
+      { id: 'inputs_outputs', label: 'Inputs & Outputs' },
+    ]);
+
+    expect(getContextualInspectorTabs({ kind: 'run_context' })).toEqual([
+      { id: 'latest_tokens', label: 'Latest Tokens' },
+      { id: 'full_context', label: 'Full Context' },
+    ]);
+  });
+
+  it('resolves strictly step-owned tokens without leaking prior run.context tokens', () => {
+    const refreshOwn = resolveStepOwnTokens(SAMPLE_RUN, REFRESH_STEP.id);
+    expect(refreshOwn.access_token.token).toBe('refreshed-access-token');
+    expect(refreshOwn.id_token.token).toBeNull();
+    expect(refreshOwn.refresh_token.token).toBeNull();
+  });
+});
+
 describe('inspector UI smoke tests', () => {
-  it('renders RunInspectorPanel in idle and active run states cleanly', () => {
+  it('renders RunInspectorPanel contextually for idle, authorize, token_exchange, userinfo, and run_context', () => {
     const idleHtml = renderToStaticMarkup(
       <RunInspectorPanel
         server={SAMPLE_SERVER}
@@ -155,23 +282,113 @@ describe('inspector UI smoke tests', () => {
         selectedStepId={null}
       />,
     );
-    expect(idleHtml).toContain('Inspector');
+    expect(idleHtml).toContain('Step Inspector');
     expect(idleHtml).toContain('No run selected');
+    expect(idleHtml).not.toContain('data-issue');
 
-    const activeHtml = renderToStaticMarkup(
+    // authorize -> Callback & Params + Inputs & Outputs
+    const authHtml = renderToStaticMarkup(
       <RunInspectorPanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
         run={SAMPLE_RUN}
-        selectedStepId={SAMPLE_RUN.steps[0]?.id ?? null}
+        selectedStepId={AUTHORIZE_STEP.id}
       />,
     );
-    expect(activeHtml).toContain('Tokens');
-    expect(activeHtml).toContain('HTTP');
-    expect(activeHtml).toContain('Outputs');
-    expect(activeHtml).toContain('ID Token');
-    expect(activeHtml).toContain('Access Token');
-    expect(activeHtml).toContain('Refresh Token');
+    expect(authHtml).toContain('Callback &amp; Params');
+    expect(authHtml).toContain('Inputs &amp; Outputs');
+    expect(authHtml).toContain('State matched');
+    expect(authHtml).toContain('auth-code-xyz');
+    expect(authHtml).toContain('verifier-secret-value');
+    expect(authHtml).toContain('Open in Browser');
+    expect(authHtml).not.toContain('>Tokens<');
+
+    // token_exchange -> Tokens + HTTP + Inputs & Outputs
+    const exchangeHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={SAMPLE_RUN}
+        selectedStepId={TOKEN_EXCHANGE_STEP.id}
+      />,
+    );
+    expect(exchangeHtml).toContain('Tokens');
+    expect(exchangeHtml).toContain('HTTP');
+    expect(exchangeHtml).toContain('Inputs &amp; Outputs');
+    expect(exchangeHtml).toContain('ID Token');
+    expect(exchangeHtml).toContain('Access Token');
+    expect(exchangeHtml).toContain('Refresh Token');
+
+    // userinfo -> Claims Response + HTTP + Inputs & Outputs
+    const userinfoHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={SAMPLE_RUN}
+        selectedStepId={USERINFO_STEP.id}
+      />,
+    );
+    expect(userinfoHtml).toContain('Claims Response');
+    expect(userinfoHtml).toContain('HTTP');
+    expect(userinfoHtml).toContain('Inputs &amp; Outputs');
+    expect(userinfoHtml).toContain('Ada Lovelace');
+    expect(userinfoHtml).toContain('ada@example.test');
+    expect(userinfoHtml).toContain('UserInfo JSON');
+
+    // Run Context / Latest Tokens -> Latest Tokens + Full Context
+    const contextHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={SAMPLE_RUN}
+        selectedStepId={RUN_CONTEXT_TARGET}
+      />,
+    );
+    expect(contextHtml).toContain('Run Context / Latest Tokens');
+    expect(contextHtml).toContain('Latest Tokens');
+    expect(contextHtml).toContain('Full Context');
+
+    const fullContextTabHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={SAMPLE_RUN}
+        selectedStepId={RUN_CONTEXT_TARGET}
+        initialTab="full_context"
+      />,
+    );
+    expect(fullContextTabHtml).toContain('Run Context (run.context)');
+    expect(fullContextTabHtml).toContain('refreshed-access-token');
+
+    // Negative path: authorize callback state mismatch & OAuth error
+    const mismatchStep: RunStep = {
+      ...AUTHORIZE_STEP,
+      status: 'failed',
+      errorMessage: 'Callback state mismatch',
+      outputs: {
+        state: 'expected-state',
+        stateMatched: false,
+        oauthError: 'access_denied',
+        oauthErrorDescription: 'User denied consent',
+        callbackParams: {
+          error: 'access_denied',
+          error_description: 'User denied consent',
+          state: 'tampered-state',
+        },
+      },
+    };
+    const mismatchHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={{ ...SAMPLE_RUN, steps: [mismatchStep] }}
+        selectedStepId={mismatchStep.id}
+      />,
+    );
+    expect(mismatchHtml).toContain('State mismatch');
+    expect(mismatchHtml).toContain('access_denied');
+    expect(mismatchHtml).toContain('User denied consent');
+    expect(mismatchHtml).toContain('Callback state mismatch');
   });
 
   it('renders JwtInspectionView for both Compact JWS and Opaque tokens', () => {
@@ -224,7 +441,7 @@ describe('inspector UI smoke tests', () => {
       <HttpTraceViewer
         traces={SAMPLE_RUN.traces}
         steps={SAMPLE_RUN.steps}
-        selectedStepId={SAMPLE_RUN.steps[0]?.id ?? null}
+        selectedStepId={TOKEN_EXCHANGE_STEP.id}
       />,
     );
     expect(html).toContain('Selected step');

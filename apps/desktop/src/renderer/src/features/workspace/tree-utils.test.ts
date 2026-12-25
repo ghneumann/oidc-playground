@@ -1,6 +1,12 @@
 import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
 import { describe, expect, it } from 'vitest';
-import { buildWorkspaceTree, getNextDefaultExperimentName } from './tree-utils.js';
+import {
+  SIDEBAR_COLLAPSED_STORAGE_KEY,
+  buildWorkspaceTree,
+  getNextDefaultExperimentName,
+  readSidebarCollapsed,
+  writeSidebarCollapsed,
+} from './tree-utils.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -130,5 +136,37 @@ describe('workspace tree utils', () => {
         { ...EXP_2, name: 'New Experiment 2' },
       ]),
     ).toBe('New Experiment 3');
+  });
+
+  it('persists and safely reads sidebar collapsed state with SSR/error fallbacks', () => {
+    const store = new Map<string, string>();
+    const memoryStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+
+    expect(readSidebarCollapsed(null)).toBe(false);
+    expect(readSidebarCollapsed(memoryStorage)).toBe(false);
+
+    writeSidebarCollapsed(true, memoryStorage);
+    expect(store.get(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
+    expect(readSidebarCollapsed(memoryStorage)).toBe(true);
+
+    writeSidebarCollapsed(false, memoryStorage);
+    expect(store.get(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
+    expect(readSidebarCollapsed(memoryStorage)).toBe(false);
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error('storage blocked');
+      },
+      setItem: () => {
+        throw new Error('quota exceeded');
+      },
+    };
+    expect(readSidebarCollapsed(throwingStorage)).toBe(false);
+    expect(() => writeSidebarCollapsed(true, throwingStorage)).not.toThrow();
   });
 });

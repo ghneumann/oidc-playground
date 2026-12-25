@@ -138,3 +138,66 @@ export function resolveAllRunTokens(
     refresh_token: resolveRunToken(run, selectedStepId, 'refresh_token'),
   };
 }
+
+/**
+ * Resolves a token strictly from a specific step's own `outputs` (no fallback to `run.context`).
+ * Used when inspecting a single `token_exchange` or `token_refresh` step so unexecuted or
+ * partial steps never misattribute tokens produced by earlier steps.
+ */
+export function resolveStepOwnToken(
+  run: Run | null,
+  stepId: string | null,
+  kind: InspectableTokenTab,
+): ResolvedRunToken {
+  if (!run || !stepId) {
+    return {
+      kind,
+      token: null,
+      sourceLabel: null,
+      sourceStepId: null,
+      expectedNonce: undefined,
+      accessTokenForAtHash: undefined,
+    };
+  }
+
+  const outputField = TOKEN_OUTPUT_FIELD[kind];
+  const step = run.steps.find((candidate) => candidate.id === stepId) ?? null;
+  const stepToken = step ? getNonEmptyString(step.outputs?.[outputField]) : undefined;
+
+  if (!step || !stepToken) {
+    return {
+      kind,
+      token: null,
+      sourceLabel: step?.name ?? null,
+      sourceStepId: step?.id ?? null,
+      expectedNonce: undefined,
+      accessTokenForAtHash: undefined,
+    };
+  }
+
+  const accessTokenForAtHash =
+    kind === 'id_token' ? getNonEmptyString(step.outputs?.accessToken) : undefined;
+
+  return {
+    kind,
+    token: stepToken,
+    sourceLabel: step.name,
+    sourceStepId: step.id,
+    expectedNonce: kind === 'id_token' ? resolveExpectedNonceForStep(run, step) : undefined,
+    accessTokenForAtHash,
+  };
+}
+
+/**
+ * Resolves all three token slots strictly from a specific step's own outputs.
+ */
+export function resolveStepOwnTokens(
+  run: Run | null,
+  stepId: string | null,
+): Record<InspectableTokenTab, ResolvedRunToken> {
+  return {
+    id_token: resolveStepOwnToken(run, stepId, 'id_token'),
+    access_token: resolveStepOwnToken(run, stepId, 'access_token'),
+    refresh_token: resolveStepOwnToken(run, stepId, 'refresh_token'),
+  };
+}

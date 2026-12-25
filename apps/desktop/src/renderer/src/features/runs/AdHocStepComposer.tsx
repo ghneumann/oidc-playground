@@ -9,7 +9,8 @@ import {
 import { Plus, X } from 'lucide-react';
 import { type FormEvent, useId, useState } from 'react';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
-import { STEP_TYPE_META, StepConfigEditor } from '../experiments/index.js';
+import { StepConfigEditor } from '../experiments/StepConfigEditor.js';
+import { STEP_TYPE_META } from '../experiments/step-utils.js';
 import { buildAdHocStepInput, createDefaultAdHocDraft, getRunPriorSteps } from './run-utils.js';
 
 export interface AdHocStepComposerProps {
@@ -88,35 +89,27 @@ export function AdHocStepComposer({
 
   if (!open) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-800 bg-slate-950/50 px-3.5 py-2.5">
-        <p className="text-xs text-slate-400">
-          Append an ad-hoc step to this Run without changing the Experiment template.
-        </p>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={handleOpen}
-          className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/50 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>+ Add Step</span>
-        </button>
-      </div>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={handleOpen}
+        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-700 bg-slate-900/40 px-3 py-2 text-xs font-medium text-sky-300 transition hover:border-sky-500/60 hover:bg-sky-500/10 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-45"
+      >
+        <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Add Ad-Hoc Step</span>
+      </button>
     );
   }
 
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="rounded-lg border border-sky-500/40 bg-slate-950/80 p-4"
+      className="space-y-3 rounded-lg border border-sky-500/40 bg-slate-950/90 p-3"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div>
-          <h3 className="text-xs font-semibold text-slate-100">Append Ad-Hoc Run Step</h3>
-          <p className="text-[11px] text-slate-400">
-            Uses <code className="text-slate-300">runStepId</code> references against this
-            Run&apos;s steps.
-          </p>
+          <h3 className="text-xs font-semibold text-slate-100">Add Ad-Hoc Step</h3>
+          <p className="text-[11px] text-slate-400">Appends to this Run only</p>
         </div>
         <button
           type="button"
@@ -124,17 +117,13 @@ export function AdHocStepComposer({
           onClick={() => setOpen(false)}
           className="rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-slate-200"
         >
-          <X className="h-4 w-4" aria-hidden="true" />
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
 
-      {error ? (
-        <NoticeBanner tone="danger" className="mt-3">
-          {error}
-        </NoticeBanner>
-      ) : null}
+      {error ? <NoticeBanner tone="danger">{error}</NoticeBanner> : null}
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div className="space-y-2.5">
         <div>
           <label htmlFor={typeSelectId} className="block text-xs font-medium text-slate-300">
             Step Type
@@ -170,13 +159,13 @@ export function AdHocStepComposer({
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
           <input
             type="checkbox"
             checked={enabled}
             onChange={(e) => setEnabled(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-sky-500"
+            className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-sky-500"
           />
           <span>Enabled</span>
         </label>
@@ -186,39 +175,38 @@ export function AdHocStepComposer({
             type="checkbox"
             checked={continueOnError}
             onChange={(e) => setContinueOnError(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-amber-500"
+            className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-amber-500"
           />
           <span>continueOnError</span>
         </label>
       </div>
 
-      <div className="mt-3">
-        <StepConfigEditor
-          type={type}
-          config={config}
-          client={client}
-          priorSteps={priorSteps}
-          onChange={setConfig}
-          disabled={submitting}
-        />
-      </div>
+      <StepConfigEditor
+        type={type}
+        config={config}
+        client={client}
+        priorSteps={priorSteps}
+        onChange={setConfig}
+        disabled={submitting}
+        compact
+      />
 
-      <div className="mt-4 flex items-center justify-end gap-2">
+      <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-2.5">
         <button
           type="button"
           disabled={submitting}
           onClick={() => setOpen(false)}
-          className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+          className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
         >
           Cancel
         </button>
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-md border border-sky-500 bg-sky-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-sky-500 disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{submitting ? 'Appending…' : 'Append Step to Run'}</span>
+          <span>{submitting ? 'Appending…' : 'Append Step'}</span>
         </button>
       </div>
     </form>

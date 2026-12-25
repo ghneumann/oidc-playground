@@ -5,8 +5,11 @@ import {
   ChevronDown,
   ChevronRight,
   FlaskConical,
+  FolderTree,
   KeyRound,
   KeySquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Search,
   Server as ServerIcon,
@@ -35,13 +38,14 @@ export interface WorkspaceSidebarProps {
   selectedExperimentId: string | null;
   isCreatingServer: boolean;
   creatingClientForServerId: string | null;
-  busyExperimentClientId: string | null;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   onSelectServer: (serverId: string) => void;
   onSelectClient: (serverId: string, clientId: string) => void;
   onSelectExperiment: (serverId: string, clientId: string, experimentId: string) => void;
   onStartCreateServer: () => void;
   onStartCreateClient: (serverId: string) => void;
-  onCreateDefaultExperiment: (serverId: string, clientId: string) => void;
+  onStartCreateExperiment: (serverId: string, clientId: string) => void;
   onSelectView: (view: 'jwt_scratchpad' | 'settings') => void;
 }
 
@@ -56,13 +60,14 @@ export function WorkspaceSidebar({
   selectedExperimentId,
   isCreatingServer,
   creatingClientForServerId,
-  busyExperimentClientId,
+  collapsed = false,
+  onToggleCollapsed,
   onSelectServer,
   onSelectClient,
   onSelectExperiment,
   onStartCreateServer,
   onStartCreateClient,
-  onCreateDefaultExperiment,
+  onStartCreateExperiment,
   onSelectView,
 }: WorkspaceSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -84,13 +89,139 @@ export function WorkspaceSidebar({
     setCollapsedClients((prev) => ({ ...prev, [clientId]: !prev[clientId] }));
   };
 
+  const isWorkspaceTreeActive =
+    activeView === 'server' || activeView === 'client' || activeView === 'experiment';
+
+  if (collapsed) {
+    return (
+      <aside
+        aria-label="Workspace explorer"
+        data-collapsed="true"
+        className="flex h-full w-12 shrink-0 flex-col items-center border-r border-slate-800 bg-slate-950 text-slate-200"
+      >
+        <div className="flex h-14 w-full shrink-0 items-center justify-center border-b border-slate-800">
+          <button
+            type="button"
+            aria-label="Expand sidebar"
+            aria-expanded={false}
+            title="Expand sidebar"
+            onClick={onToggleCollapsed}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <nav
+          aria-label="Collapsed workspace navigation"
+          className="flex flex-1 flex-col items-center gap-1.5 py-3"
+        >
+          <button
+            type="button"
+            aria-label="Workspace tree"
+            title="Expand workspace tree"
+            onClick={onToggleCollapsed}
+            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              isWorkspaceTreeActive
+                ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+            }`}
+          >
+            <FolderTree className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="New Server"
+            title="New Server"
+            onClick={onStartCreateServer}
+            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              isCreatingServer
+                ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/40'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+            }`}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <div className="my-1.5 h-px w-6 bg-slate-800" aria-hidden="true" />
+
+          <button
+            type="button"
+            aria-label="JWT Scratchpad"
+            title="JWT Scratchpad"
+            aria-current={activeView === 'jwt_scratchpad' ? 'page' : undefined}
+            onClick={() => onSelectView('jwt_scratchpad')}
+            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              activeView === 'jwt_scratchpad'
+                ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+            }`}
+          >
+            <KeySquare className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="Settings / Export-Import"
+            title="Settings / Export-Import"
+            aria-current={activeView === 'settings' ? 'page' : undefined}
+            onClick={() => onSelectView('settings')}
+            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              activeView === 'settings'
+                ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
+                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+            }`}
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </nav>
+
+        <div className="flex w-full shrink-0 justify-center border-t border-slate-800 py-2.5">
+          <button
+            type="button"
+            onClick={() => onSelectView('settings')}
+            aria-label={
+              keychainStatus === null
+                ? 'Checking OS keyring status'
+                : keychainStatus.available
+                  ? 'OS Keyring Active'
+                  : 'Keyring Unavailable'
+            }
+            title={
+              keychainStatus === null
+                ? 'Checking keyring…'
+                : keychainStatus.available
+                  ? `OS Keyring Active${keychainStatus.backend ? ` (${keychainStatus.backend})` : ''}`
+                  : 'Keyring Unavailable'
+            }
+            className={`flex h-8 w-8 items-center justify-center rounded-md border transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              keychainStatus === null
+                ? 'border-slate-800 bg-slate-900 text-slate-400'
+                : keychainStatus.available
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15'
+            }`}
+          >
+            {keychainStatus?.available ? (
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside
       aria-label="Workspace explorer"
+      data-collapsed="false"
       className="flex h-full w-72 shrink-0 flex-col border-r border-slate-800 bg-slate-950 text-slate-200"
     >
-      <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-3">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3.5">
+        <div className="flex min-w-0 items-center gap-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/15 text-sky-400">
             <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           </div>
@@ -101,17 +232,16 @@ export function WorkspaceSidebar({
             <p className="truncate text-[11px] text-slate-400">Protocol Workbench</p>
           </div>
         </div>
+
         <button
           type="button"
-          onClick={onStartCreateServer}
-          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
-            isCreatingServer
-              ? 'border-sky-500 bg-sky-500/20 text-sky-200'
-              : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
-          }`}
+          aria-label="Collapse sidebar"
+          aria-expanded={true}
+          title="Collapse sidebar"
+          onClick={onToggleCollapsed}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>New Server</span>
+          <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -151,13 +281,28 @@ export function WorkspaceSidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-2 py-2.5">
-        <div className="mb-1.5 flex items-center justify-between px-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-            Workspace Tree
-          </span>
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-            {servers.length}S · {clients.length}C · {experiments.length}E
-          </span>
+        <div className="mb-2 flex items-center justify-between gap-2 px-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Workspace
+            </span>
+            <span className="font-mono text-[10px] text-slate-600 tabular-nums">
+              {servers.length}S · {clients.length}C · {experiments.length}E
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onStartCreateServer}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+              isCreatingServer
+                ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
+            }`}
+          >
+            <Plus className="h-3 w-3" aria-hidden="true" />
+            <span>New Server</span>
+          </button>
         </div>
 
         {tree.length === 0 ? (
@@ -239,7 +384,6 @@ export function WorkspaceSidebar({
                             activeView === 'client' &&
                             creatingClientForServerId === null &&
                             selectedClientId === client.id;
-                          const isCreatingExperiment = busyExperimentClientId === client.id;
 
                           return (
                             <li key={client.id}>
@@ -280,17 +424,16 @@ export function WorkspaceSidebar({
 
                                 <button
                                   type="button"
-                                  disabled={isCreatingExperiment}
-                                  aria-label={`Add experiment to ${client.name}`}
-                                  title={`Add experiment to ${client.name}`}
+                                  aria-label={`New experiment for ${client.name}`}
+                                  title={`New experiment for ${client.name}`}
                                   onClick={() => {
                                     setCollapsedClients((prev) => ({
                                       ...prev,
                                       [client.id]: false,
                                     }));
-                                    onCreateDefaultExperiment(server.id, client.id);
+                                    onStartCreateExperiment(server.id, client.id);
                                   }}
-                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
+                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
                                 >
                                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                 </button>
@@ -299,8 +442,17 @@ export function WorkspaceSidebar({
                               {clientExpanded ? (
                                 <ul className="mt-0.5 ml-3.5 space-y-0.5 border-l border-slate-800/80 pl-2">
                                   {clientExperiments.length === 0 ? (
-                                    <li className="px-2 py-1 text-[11px] text-slate-500">
-                                      No experiments
+                                    <li>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onStartCreateExperiment(server.id, client.id)
+                                        }
+                                        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-slate-500 transition hover:bg-slate-900 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
+                                      >
+                                        <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                        <span>New Experiment</span>
+                                      </button>
                                     </li>
                                   ) : (
                                     clientExperiments.map((experiment) => {

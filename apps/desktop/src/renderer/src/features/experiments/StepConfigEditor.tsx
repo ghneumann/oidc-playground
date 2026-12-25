@@ -23,6 +23,7 @@ export interface StepConfigEditorProps {
   priorSteps: readonly PriorStepOption[];
   onChange: (nextConfig: StepConfig) => void;
   disabled?: boolean;
+  compact?: boolean;
 }
 
 const INPUT_CLASS =
@@ -37,8 +38,13 @@ export function StepConfigEditor({
   priorSteps,
   onChange,
   disabled = false,
+  compact = false,
 }: StepConfigEditorProps) {
   const baseId = useId();
+  const threeColGrid = compact ? 'grid gap-3 grid-cols-1' : 'grid gap-3 sm:grid-cols-3';
+  const twoColGrid = compact ? 'grid gap-3 grid-cols-1' : 'grid gap-3 md:grid-cols-2';
+  const fullSpan3 = compact ? '' : 'sm:col-span-3';
+  const twoSpan3 = compact ? '' : 'sm:col-span-2';
 
   if (type === 'authorize') {
     const cfg = config as AuthorizeStepConfig;
@@ -52,8 +58,8 @@ export function StepConfigEditor({
 
     return (
       <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="sm:col-span-3">
+        <div className={threeColGrid}>
+          <div className={fullSpan3}>
             <label
               htmlFor={`${baseId}-scopes`}
               className="block text-xs font-medium text-slate-300"
@@ -211,7 +217,7 @@ export function StepConfigEditor({
             />
           </summary>
 
-          <div className="grid gap-3 border-t border-amber-500/20 p-3 sm:grid-cols-3">
+          <div className={`border-t border-amber-500/20 p-3 ${threeColGrid}`}>
             <div>
               <label
                 htmlFor={`${baseId}-verifier-override`}
@@ -279,7 +285,7 @@ export function StepConfigEditor({
 
     return (
       <div className="space-y-3">
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className={twoColGrid}>
           <ValueSourceField
             label="Authorization Code (code)"
             description="Authorization code sent to the token endpoint."
@@ -340,7 +346,7 @@ export function StepConfigEditor({
 
     return (
       <div className="space-y-3">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className={threeColGrid}>
           <div>
             <label
               htmlFor={`${baseId}-method`}
@@ -360,7 +366,7 @@ export function StepConfigEditor({
             </select>
           </div>
 
-          <div className="sm:col-span-2">
+          <div className={twoSpan3}>
             <ValueSourceField
               label="Access Token (Bearer)"
               description="Token sent in Authorization: Bearer header."
