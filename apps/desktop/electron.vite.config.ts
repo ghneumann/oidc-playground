@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 
@@ -44,7 +45,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(rootDir, 'src/renderer'),
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     build: {
       outDir: resolve(rootDir, 'out/renderer'),
       rollupOptions: {
