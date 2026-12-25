@@ -38,12 +38,19 @@ Work is organized into dependency waves so independent agents can work in parall
 | **Wave 1** (`wave:1-core`) | `oauth-core`, `callback-server`, `storage`, `mock-oidc-server` | Up to 4 agents in parallel |
 | **Wave 2** (`wave:2-wiring`) | E2E integration tests, Electron `main` + `preload` (`FlowRunner` + IPC) | Up to 2 agents in parallel |
 | **Wave 3** (`wave:3-ui`) | Desktop UI shell, Experiment/Run builder, Token/HTTP Inspector | Staged (`#8`, then `#9` & `#10` in parallel) |
+| **Wave 4** (`wave:4-ux-redesign`) | Cohesive Experiment & Run UX redesign (ADR 005) | Single cohesive PR |
+
+### When to Split in Parallel vs. Keep in One Cohesive PR
+
+Conway's Law applies to AI agents just as much as human teams:
+- **Split in parallel** along **hard data, API, or package boundaries** (e.g., Wave 1 core packages, Wave 2 wiring vs. E2E tests, independent screens with frozen contracts). Agents work blind to each other and still compose cleanly.
+- **Keep in one cohesive PR** when the task is a **tightly-coupled visual or interaction redesign across shared state** (e.g., Wave 4's modal → header → collapsible Builder → 3-column Runs + Step Inspector flow). Giving one Implementer the full UX flow keeps visual rhythm, header alignment, transitions, and cross-panel callbacks unified instead of producing redundant chrome or artificial prop workarounds.
 
 ---
 
 ## 3. GitHub Labels
 
-- **Waves**: `wave:0-foundation`, `wave:1-core`, `wave:2-wiring`, `wave:3-ui`
+- **Waves**: `wave:0-foundation`, `wave:1-core`, `wave:2-wiring`, `wave:3-ui`, `wave:4-ux-redesign`
 - **Status**: `status:ready`, `status:in-progress`, `status:in-review`, `status:blocked`
 - **Areas**: `area:infra`, `area:shared`, `area:oauth-core`, `area:callback-server`, `area:storage`, `area:desktop`, `area:ui`, `area:tests`
 

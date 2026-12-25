@@ -277,21 +277,29 @@ All renderer ↔ main communication passes through a strictly typed `IpcContract
 
 ---
 
-## 9. Desktop UI Layout (3-Pane Developer Tool)
+## 9. Desktop UI Layout (Sequential Modes & 3-Column Run Debugger)
 
-1. **Left Sidebar (`features/workspace`)**:
+See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-and-run-ux.md) for the accepted UX rationale.
+
+1. **Collapsible Left Sidebar (`features/workspace`)**:
    - Collapsible tree: **Servers → Clients → Experiments** with `+` quick-add buttons and search filter.
+   - Explicit collapse/expand toggle (persisted in `localStorage`) to free ~260px when debugging Runs.
+   - Clicking **`+ New Experiment`** opens **`NewExperimentModal`** (name + 3 starter template cards: *Auth Code + PKCE*, *Full OIDC + Refresh*, *Blank*); starter templates never appear inside the Experiment editor afterward.
    - Pinned **JWT Scratchpad** and **Settings / Export-Import** links.
-2. **Center Workspace**:
+2. **Server & Client Views (`features/servers`, `features/clients`, `features/settings`)**:
    - **Server view**: Issuer URL, "Fetch Discovery", discovered vs. overridden endpoints table, `allowInsecureTls` toggle, Discovery & JWKS JSON tabs.
    - **Client view**: `client_id`, secret input (with keychain badge, reveal/clear, and explicit plaintext fallback prompt if keyring unavailable), `tokenAuthMethod`, `redirect_uri`, default scopes.
-   - **Experiment view**: Starter Templates (*Auth Code + PKCE*, *Auth Code + PKCE + UserInfo + Refresh*, *Blank Experiment*), ordered Step Builder (add, remove, reorder, enable/disable, `continueOnError`, `ValueSource` mode toggles for `from_context`/`literal`/`omit`), **Run All** / **Run Step-by-Step** / **Duplicate** controls.
-3. **Run Timeline & Inspector (`features/runs`, `features/inspector`)**:
-   - Run history selector, live `waiting_callback` banner (Authorize URL + Copy URL + Open Browser + Cancel), step timeline with `template` / `ad-hoc` badges, **Run Next Step**, **Continue Remaining**, and **`+ Add Step`** button.
-   - Tabbed Inspector:
-     - **Tokens** (`ID Token`, `Access Token`, `Refresh Token` sub-tabs, decoded JSON, live expiry countdown, JWKS badge, OIDC claim checklist)
-     - **HTTP Traces** (chronological request/response viewer, headers, raw/formatted body, status, latency, **Copy as cURL** with redaction toggle)
-     - **Raw Outputs** (step inputs resolved + outputs JSON)
+3. **Experiment Header & Sequential Modes (`features/experiments`, `features/runs`, `features/inspector`)**:
+   - **Minimal fixed header**: Experiment name, segmented **`Builder | Runs (N)`** toggle, and primary **`Run ▾`** split button (`Run All (Browser)`, `Run & Copy URL (Incognito)`, `Run Step-by-Step`) that auto-saves dirty Builder edits and switches directly to **`Runs`** focused on the live Run.
+   - **`Builder` mode (full-width)**: dedicated exclusively to pipeline authoring — ordered **collapsible Step Cards** showing a 1-line summary when collapsed and expanding on click to edit config, `ValueSource` (`from_context`/`literal`/`omit`), and negative-testing overrides; clean Save/Discard dirty-state controls, Duplicate (`onExperimentCreated`), and Delete.
+   - **`Runs` mode (3-column Master-Detail)**:
+     - **Col 1 — Run History (~210px)**: compact past runs list (status badge, relative timestamp, step count, delete) + **`+ Run Again`**.
+     - **Col 2 — Step Execution Timeline (~300px)**: Run controls (`Run Next Step`, `Continue Remaining`, `Cancel`, live `waiting_callback` banner), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration), and **`+ Add Ad-Hoc Step`** + inline edit/remove for unexecuted `pending` steps.
+     - **Col 3 — Selected Step Inspector (flex-1)**: contextual tabs matched strictly to the clicked step:
+       - `token_exchange` / `token_refresh`: **Tokens** (`ID` / `Access` / `Refresh`, JWKS/OIDC checklist, live expiry countdown), **HTTP** (raw trace + Copy as cURL with default secret redaction), **Inputs & Outputs**
+       - `authorize`: **Callback & Params** (`state` match, received `code`/query params, PKCE/state/nonce, Authorize URL), **Inputs & Outputs**
+       - `userinfo`: **Claims Response**, **HTTP**, **Inputs & Outputs**
+       - `"Run Context / Latest Tokens"`: latest active tokens + full `RunContext` JSON
 
 ---
 
