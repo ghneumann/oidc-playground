@@ -436,11 +436,7 @@ export function RunInspectorPanel({
 
         {effectiveTab === 'http' && selectedStep ? (
           <div role="tabpanel" aria-label="HTTP">
-            <HttpTraceViewer
-              traces={run.traces}
-              steps={run.steps}
-              selectedStepId={selectedStep.id}
-            />
+            <HttpTraceViewer traces={run.traces} selectedStepId={selectedStep.id} />
           </div>
         ) : null}
 

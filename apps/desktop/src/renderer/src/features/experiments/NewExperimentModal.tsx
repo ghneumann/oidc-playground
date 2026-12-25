@@ -10,6 +10,14 @@ import {
   applyStarterTemplate,
 } from './step-utils.js';
 
+export function shouldDismissBackdropClick(
+  startedOnBackdrop: boolean,
+  isBackdropTarget: boolean,
+  busy: boolean,
+): boolean {
+  return startedOnBackdrop && isBackdropTarget && !busy;
+}
+
 export interface NewExperimentModalProps {
   open: boolean;
   server: Server | null;
@@ -34,6 +42,7 @@ export function NewExperimentModal({
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const backdropMouseDownRef = useRef(false);
 
   const titleId = useId();
   const descId = useId();
@@ -46,6 +55,7 @@ export function NewExperimentModal({
       setSelectedTemplate('auth_code_pkce');
       setError(null);
       setSubmitting(false);
+      backdropMouseDownRef.current = false;
     }
   }, [open, defaultName, client?.id]);
 
@@ -116,8 +126,19 @@ export function NewExperimentModal({
           onCancel();
         }
       }}
+      onMouseDown={(event) => {
+        backdropMouseDownRef.current = event.target === dialogRef.current;
+      }}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !submitting) {
+        const startedOnBackdrop = backdropMouseDownRef.current;
+        backdropMouseDownRef.current = false;
+        if (
+          shouldDismissBackdropClick(
+            startedOnBackdrop,
+            event.target === dialogRef.current,
+            submitting,
+          )
+        ) {
           onCancel();
         }
       }}
@@ -207,7 +228,7 @@ export function NewExperimentModal({
                       checked={isSelected}
                       disabled={submitting}
                       onChange={() => setSelectedTemplate(template.id)}
-                      className="visually-hidden"
+                      className="sr-only"
                     />
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">

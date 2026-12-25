@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
 import { ExperimentHeader } from './ExperimentHeader.js';
 import { ExperimentWorkspacePanel } from './ExperimentWorkspacePanel.js';
-import { NewExperimentModal } from './NewExperimentModal.js';
+import { NewExperimentModal, shouldDismissBackdropClick } from './NewExperimentModal.js';
 import { ValueSourceField } from './ValueSourceField.js';
 import {
   applyAuthorizeOpenModeToSteps,
@@ -332,6 +332,21 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(openHtml).toContain('UserInfo');
     expect(openHtml).toContain('Token Refresh');
     expect(openHtml).toContain('Create Experiment');
+    expect(openHtml).toContain('type="radio"');
+    expect(openHtml).toContain('class="sr-only"');
+    expect(openHtml).not.toContain('visually-hidden');
+    expect(openHtml).toContain('focus-within:ring-2');
+  });
+
+  it('evaluates shouldDismissBackdropClick accurately for backdrop click vs inside-drag vs busy', () => {
+    // Click started and ended on backdrop while not busy -> dismiss
+    expect(shouldDismissBackdropClick(true, true, false)).toBe(true);
+    // Drag started inside modal and released on backdrop -> do not dismiss
+    expect(shouldDismissBackdropClick(false, true, false)).toBe(false);
+    // Click started and ended on backdrop while submitting (busy) -> do not dismiss
+    expect(shouldDismissBackdropClick(true, true, true)).toBe(false);
+    // Click started on backdrop and released inside modal -> do not dismiss
+    expect(shouldDismissBackdropClick(true, false, false)).toBe(false);
   });
 
   it('renders ExperimentHeader with segmented Builder | Runs (N) switch and Run split menu', () => {

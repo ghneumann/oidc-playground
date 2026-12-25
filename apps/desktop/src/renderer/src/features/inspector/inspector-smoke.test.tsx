@@ -436,16 +436,28 @@ describe('inspector UI smoke tests', () => {
     expect(opaqueHtml).toContain('Copy Token');
   });
 
-  it('renders HttpTraceViewer with Copy as cURL, redaction checkbox checked by default, and step filter', () => {
+  it('renders HttpTraceViewer strictly for selectedStepId without scope toggle, keeps redaction checked, and shows step empty state', () => {
+    const otherStepTrace: HttpTrace = {
+      ...TOKEN_EXCHANGE_TRACE,
+      id: '66666666-6666-4666-8666-666666666666',
+      runStepId: USERINFO_STEP.id,
+      seq: 2,
+      method: 'GET',
+      url: 'http://127.0.0.1:4900/userinfo',
+      requestBody: null,
+    };
+
     const html = renderToStaticMarkup(
       <HttpTraceViewer
-        traces={SAMPLE_RUN.traces}
-        steps={SAMPLE_RUN.steps}
+        traces={[otherStepTrace, TOKEN_EXCHANGE_TRACE]}
         selectedStepId={TOKEN_EXCHANGE_STEP.id}
       />,
     );
-    expect(html).toContain('Selected step');
-    expect(html).toContain('All run traces (1)');
+    expect(html).not.toContain('Selected step');
+    expect(html).not.toContain('All run traces');
+    expect(html).not.toContain('Step:');
+    expect(html).toContain('http://127.0.0.1:4900/token');
+    expect(html).not.toContain('http://127.0.0.1:4900/userinfo');
     expect(html).toContain('Redact secrets/tokens in cURL');
     expect(html).toContain('checked=""');
     expect(html).toContain('Copy as cURL');
@@ -455,6 +467,14 @@ describe('inspector UI smoke tests', () => {
     expect(html).toContain('Request Headers');
     expect(html).toContain('Response Headers');
     expect(html).toContain('Formatted JSON');
+
+    const emptyHtml = renderToStaticMarkup(
+      <HttpTraceViewer traces={[TOKEN_EXCHANGE_TRACE]} selectedStepId={USERINFO_STEP.id} />,
+    );
+    expect(emptyHtml).toContain('No HTTP traces for this step');
+    expect(emptyHtml).toContain('This step has not recorded any outbound HTTP requests yet.');
+    expect(emptyHtml).not.toContain('All run traces');
+    expect(emptyHtml).not.toContain('Selected step');
   });
 
   it('renders JwtScratchpadView with server JWKS selector and verification inputs', () => {
