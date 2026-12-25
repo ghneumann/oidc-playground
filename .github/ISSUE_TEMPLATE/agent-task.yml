@@ -1,0 +1,71 @@
+name: Agent Task
+description: Structured task ticket designed for autonomous Implementer + Reviewer agents
+title: "Wave X: <concise task title>"
+labels: ["status:blocked"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Concise summary of what this task accomplishes and why it matters.
+    validations:
+      required: true
+  - type: dropdown
+    id: wave
+    attributes:
+      label: Wave
+      options:
+        - wave:0-foundation
+        - wave:1-core
+        - wave:2-wiring
+        - wave:3-ui
+    validations:
+      required: true
+  - type: input
+    id: dependencies
+    attributes:
+      label: Dependencies (Blocked by)
+      description: Issue numbers that must be merged to main before starting (e.g. `#1` or `None`).
+      placeholder: "None"
+    validations:
+      required: true
+  - type: textarea
+    id: owned_paths
+    attributes:
+      label: Owned Paths
+      description: Files and directories this Issue is authorized to create or modify.
+    validations:
+      required: true
+  - type: textarea
+    id: forbidden_paths
+    attributes:
+      label: Forbidden Paths
+      description: Areas this Issue must NOT modify.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Architecture / ADR References
+      description: Relevant sections of docs/architecture.md and ADRs in docs/decisions/.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Explicit, verifiable checklist of deliverables and tests.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification Commands
+      description: Commands that must exit 0 before opening the PR.
+      value: |
+        npm run check
+        npm run typecheck
+        npm test
+        npm run build
+    validations:
+      required: true

@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build & bundle outputs
+dist/
+out/
+build/
+release/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+*.vault
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*

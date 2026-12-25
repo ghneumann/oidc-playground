@@ -1,0 +1,71 @@
+# Agent-Driven Development Workflow
+
+This document defines the reusable **Issue → Branch → Draft PR → CI → Reviewer Agent → Human Merge** workflow used in this repository. It is intentionally modular so you can copy `.github/`, `AGENTS.md`, `docs/workflow.md`, and `docs/agents/` into future projects.
+
+---
+
+## 1. End-to-End PR Lifecycle
+
+```mermaid
+flowchart LR
+  Issue["GitHub Issue<br/>(Ticket = Prompt)"] --> Branch["Implementer Agent<br/>feat/<N>-<slug>"]
+  Branch --> DraftPR["Draft PR<br/>(Closes #N)"]
+  DraftPR --> CI["GitHub Actions<br/>required check: ci"]
+  CI -->|Green| Review["Reviewer Agent<br/>(Fresh read-only context)"]
+  Review -->|"❌ CHANGES REQUESTED"| Branch
+  Review -->|"✅ PASS"| Ready["gh pr ready"]
+  Ready --> Merge["Human Review &<br/>Squash Merge to main"]
+```
+
+### Solo-Repo GitHub Review Rule
+Because `gh` authenticates as the repository owner (`ghneumann`), GitHub forbids submitting `--approve` or `--request-changes` on a PR authored by the same account.
+Our workflow works cleanly with this constraint:
+- Branch protection on `main` enforces **Pull Request required**, **`ci` status check required**, **linear history**, and **`required_approving_review_count: 0`**.
+- The Reviewer Agent submits its review via `gh pr review --comment` with an unambiguous header banner:
+  - `✅ AGENT REVIEW: PASS`
+  - `❌ AGENT REVIEW: CHANGES REQUESTED`
+- Only when **`ci` is green AND the Reviewer verdict is `PASS`** is the PR flipped from Draft to Ready (`gh pr ready`) for human review and squash-merge.
+
+---
+
+## 2. Wave Execution Model
+
+Work is organized into dependency waves so independent agents can work in parallel with zero file collisions:
+
+| Wave | Scope | Parallelism |
+| :--- | :--- | :--- |
+| **Wave 0** (`wave:0-foundation`) | Monorepo scaffold, Biome, Vitest, CI workflow, `@oidc-playground/shared` contracts | Sequential (human merges first) |
+| **Wave 1** (`wave:1-core`) | `oauth-core`, `callback-server`, `storage`, `mock-oidc-server` | Up to 4 agents in parallel |
+| **Wave 2** (`wave:2-wiring`) | E2E integration tests, Electron `main` + `preload` (`FlowRunner` + IPC) | Up to 2 agents in parallel |
+| **Wave 3** (`wave:3-ui`) | Desktop UI shell, Experiment/Run builder, Token/HTTP Inspector | Staged (`#8`, then `#9` & `#10` in parallel) |
+
+---
+
+## 3. GitHub Labels
+
+- **Waves**: `wave:0-foundation`, `wave:1-core`, `wave:2-wiring`, `wave:3-ui`
+- **Status**: `status:ready`, `status:in-progress`, `status:in-review`, `status:blocked`
+- **Areas**: `area:infra`, `area:shared`, `area:oauth-core`, `area:callback-server`, `area:storage`, `area:desktop`, `area:ui`, `area:tests`
+
+When a PR merges and unblocks downstream Issues, the Orchestrator updates their labels from `status:blocked` to `status:ready`.
+
+---
+
+## 4. Roles
+
+Detailed role specifications live in [`docs/agents/`](./agents/):
+- [`orchestrator.md`](./agents/orchestrator.md) — Maintains specs/ADRs, creates/unblocks Issues, dispatches subagents with strict scopes, enforces the CI + Reviewer gate before handing PRs to the human.
+- [`implementer.md`](./agents/implementer.md) — Implements one Issue on an isolated branch, runs local checks, opens a Draft PR, and iterates on CI/review feedback.
+- [`reviewer.md`](./agents/reviewer.md) — Fresh-context read-only audit of `gh pr diff` and CI results against `AGENTS.md`, `docs/architecture.md`, ADRs, security invariants, and tests.
+
+---
+
+## 5. Reusing This Harness in Future Projects
+
+Copy these files into a new repo and customize the project-specific sections:
+1. `AGENTS.md` (replace module table & invariants)
+2. `docs/workflow.md` (adjust wave labels if desired)
+3. `docs/agents/*.md`
+4. `.github/ISSUE_TEMPLATE/agent-task.yml`
+5. `.github/pull_request_template.md`
+6. `.github/workflows/ci.yml` (added in Wave 0)
