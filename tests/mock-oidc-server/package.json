@@ -2,5 +2,24 @@
   "name": "@oidc-playground/mock-oidc-server",
   "version": "0.1.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@oidc-playground/shared": "0.1.0",
+    "jose": "^5.9.6"
+  }
 }
