@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": "../..",
+    "paths": {
+      "@oidc-playground/shared": ["packages/shared/src/index.ts"],
+      "@oidc-playground/oauth-core": ["packages/oauth-core/src/index.ts"],
+      "@oidc-playground/callback-server": ["packages/callback-server/src/index.ts"],
+      "@oidc-playground/storage": ["packages/storage/src/index.ts"],
+      "@oidc-playground/mock-oidc-server": ["tests/mock-oidc-server/src/index.ts"]
+    }
+  },
+  "include": ["./**/*.ts"]
+}
