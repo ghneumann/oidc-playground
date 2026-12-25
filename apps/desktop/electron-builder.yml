@@ -1,0 +1,29 @@
+appId: dev.oidcplayground.desktop
+productName: OIDC Playground
+directories:
+  buildResources: build
+  output: release
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!tsconfig*.json'
+  - 'out/**/*'
+  - 'package.json'
+asar: true
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Development
+  maintainer: ghneumann
+mac:
+  target:
+    - dmg
+  category: public.app-category.developer-tools
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
