@@ -48,7 +48,46 @@ Conway's Law applies to AI agents just as much as human teams:
 
 ---
 
-## 3. GitHub Labels
+## 3. Two Working Gears & Mid-Task Context Capture
+
+Agent-driven development works best with **two complementary gears** rather than one rigid process:
+
+| Gear | Best For | Loop |
+| :--- | :--- | :--- |
+| **Gear 1: Delegated Ticket / PR Factory** | Well-specified backend modules, parallel packages, test suites, cross-layer domain changes | `Issue → Isolated Subagent → Draft PR → CI → Fresh Reviewer → Merge` |
+| **Gear 2: Interactive Local Pairing** | UI/UX polish, visual feel, and taste-driven tweaks guided by live HMR feedback | `Local branch + dev server → Fast direct edits → Test live → Checks + PR → CI → Fresh Reviewer → Merge` |
+
+### Stopping Triggers for Interactive Pairing
+Interactive pairing has no ticket boundary unless you set one. Stop and cut a PR as soon as either holds:
+- You finish your opening **3–6 item mini-list** (or reach ~5–10 cohesive commits with tests green).
+- You uncover a **cross-layer or domain change** (e.g., changing shared schemas, state machines, or storage formats).
+
+Multiple small polish PRs (`feat/ui-polish`, `feat/ui-polish-2`) are far healthier than one sprawling branch.
+
+### Mid-Task Discoveries: Capture → Park → Promote
+
+When a larger or cross-layer idea emerges mid-pairing, keep the pairing branch focused:
+
+```mermaid
+flowchart LR
+  Pair["Gear 2: Interactive Pairing<br/>(feat/ui-polish)"] -->|"Checkpoint"| PR["Ship Clean PR<br/>(CI + Fresh Reviewer)"]
+  Pair -->|"Cross-layer discovery"| Issue["Same Agent Captures Context<br/>→ GitHub Issue (no code)"]
+  Issue --> Gear1["Gear 1: Orchestrator + Implementer<br/>(Spec/Edge cases → Branch → CI → Reviewer)"]
+```
+
+1. **Capture**: While context is fresh, ask the pairing agent to file a structured GitHub Issue (motivation, desired UX, affected layers/files, edge cases, acceptance criteria) — **without editing code** on the current branch.
+2. **Park**: Finish and ship the current polish PR cleanly so nothing is lost when you close the session.
+3. **Promote**: Route the new Issue through **Gear 1** so cross-layer edge cases, tests, and review are handled rigorously.
+
+### Fresh-Context Review & Requesting PR Adjustments
+- **Independent Reviewer**: Even for Gear 2 pairing PRs, run the Reviewer from a **fresh read-only context** separate from the session that wrote the code to avoid self-review bias.
+- **Two ways to request adjustments on an open PR**:
+  1. **Comment directly on GitHub** (inline review threads or PR comments) — best for line-specific code feedback.
+  2. **Describe tweaks in chat** — the Orchestrator logs them as a PR comment first (`gh pr comment <PR>`) so GitHub keeps a complete audit trail, then dispatches a follow-up commit, waits for `ci`, and runs a fresh re-review.
+
+---
+
+## 4. GitHub Labels
 
 - **Waves**: `wave:0-foundation`, `wave:1-core`, `wave:2-wiring`, `wave:3-ui`, `wave:4-ux-redesign`
 - **Status**: `status:ready`, `status:in-progress`, `status:in-review`, `status:blocked`
@@ -58,7 +97,7 @@ When a PR merges and unblocks downstream Issues, the Orchestrator updates their 
 
 ---
 
-## 4. Roles
+## 5. Roles
 
 Detailed role specifications live in [`docs/agents/`](./agents/):
 - [`orchestrator.md`](./agents/orchestrator.md) — Maintains specs/ADRs, creates/unblocks Issues, dispatches subagents with strict scopes, enforces the CI + Reviewer gate before handing PRs to the human.
@@ -67,7 +106,7 @@ Detailed role specifications live in [`docs/agents/`](./agents/):
 
 ---
 
-## 5. Reusing This Harness in Future Projects
+## 6. Reusing This Harness in Future Projects
 
 Copy these files into a new repo and customize the project-specific sections:
 1. `AGENTS.md` (replace module table & invariants)
