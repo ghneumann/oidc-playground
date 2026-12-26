@@ -391,6 +391,12 @@ export function App() {
   const isServerViewActive =
     !loadingWorkspace && activeView === 'server' && (isCreatingServer || selectedServer !== null);
 
+  const isClientViewActive =
+    !loadingWorkspace &&
+    activeView === 'client' &&
+    ((creatingClientForServerId !== null && clientCreatingServer !== null) ||
+      (selectedServer !== null && selectedClient !== null));
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#090d16] text-slate-100">
       <WorkspaceSidebar
@@ -481,6 +487,51 @@ export function App() {
             />
           ) : null}
         </main>
+      ) : isClientViewActive ? (
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {workspaceError ? (
+            <div className="shrink-0 px-5 pt-4">
+              <NoticeBanner tone="danger" title="Workspace error">
+                {workspaceError}
+              </NoticeBanner>
+            </div>
+          ) : null}
+
+          {creatingClientForServerId && clientCreatingServer ? (
+            <ClientEditor
+              key={`new-client-${clientCreatingServer.id}`}
+              server={clientCreatingServer}
+              client={null}
+              keychainStatus={keychainStatus}
+              onCreated={handleClientCreated}
+              onUpdated={handleClientUpdated}
+              onDeleted={handleClientDeleted}
+              onSelectServer={() => handleSelectServer(clientCreatingServer.id)}
+              onCancelCreate={() => {
+                setCreatingClientForServerId(null);
+                setActiveView('server');
+              }}
+            />
+          ) : selectedServer && selectedClient ? (
+            <ClientEditor
+              key={selectedClient.id}
+              server={selectedServer}
+              client={selectedClient}
+              experiments={experiments.filter((e) => e.clientId === selectedClient.id)}
+              keychainStatus={keychainStatus}
+              onCreated={handleClientCreated}
+              onUpdated={handleClientUpdated}
+              onDeleted={handleClientDeleted}
+              onSelectServer={() => handleSelectServer(selectedServer.id)}
+              onSelectExperiment={(experimentId) =>
+                handleSelectExperiment(selectedServer.id, selectedClient.id, experimentId)
+              }
+              onStartCreateExperiment={() =>
+                handleStartCreateExperiment(selectedServer.id, selectedClient.id)
+              }
+            />
+          ) : null}
+        </main>
       ) : (
         <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
           {workspaceError ? (
@@ -504,31 +555,6 @@ export function App() {
             />
           ) : activeView === 'jwt_scratchpad' ? (
             <JwtScratchpadView servers={servers} />
-          ) : activeView === 'client' && creatingClientForServerId && clientCreatingServer ? (
-            <ClientEditor
-              key={`new-client-${clientCreatingServer.id}`}
-              server={clientCreatingServer}
-              client={null}
-              keychainStatus={keychainStatus}
-              onCreated={handleClientCreated}
-              onUpdated={handleClientUpdated}
-              onDeleted={handleClientDeleted}
-              onCancelCreate={() => {
-                setCreatingClientForServerId(null);
-                setActiveView('server');
-              }}
-            />
-          ) : activeView === 'client' && selectedServer && selectedClient ? (
-            <ClientEditor
-              key={selectedClient.id}
-              server={selectedServer}
-              client={selectedClient}
-              experimentCount={experiments.filter((e) => e.clientId === selectedClient.id).length}
-              keychainStatus={keychainStatus}
-              onCreated={handleClientCreated}
-              onUpdated={handleClientUpdated}
-              onDeleted={handleClientDeleted}
-            />
           ) : (
             <div className="mx-auto mt-12 max-w-xl">
               <EmptyState

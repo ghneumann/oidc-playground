@@ -218,22 +218,46 @@ describe('renderer UI smoke rendering', () => {
     expect(editHtml).not.toContain('Fetch Discovery');
   });
 
-  it('renders ClientEditor with Reveal Secret control and secret isolation', () => {
-    const html = renderToStaticMarkup(
+  it('renders ClientEditor summary and edit modes with secret isolation', () => {
+    const summaryHtml = renderToStaticMarkup(
       <ClientEditor
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
-        experimentCount={1}
+        experiments={[SAMPLE_EXPERIMENT]}
+        keychainStatus={KEYCHAIN_UNAVAILABLE}
+        onCreated={vi.fn()}
+        onUpdated={vi.fn()}
+        onDeleted={vi.fn()}
+        onSelectServer={vi.fn()}
+        onSelectExperiment={vi.fn()}
+        onStartCreateExperiment={vi.fn()}
+      />,
+    );
+    expect(summaryHtml).toContain('Local Mock IdP');
+    expect(summaryHtml).toContain('Reveal Secret');
+    expect(summaryHtml).toContain('Keychain');
+    expect(summaryHtml).toContain('client_secret_basic');
+    expect(summaryHtml).toContain('Auth Code + PKCE');
+    expect(summaryHtml).toContain('Edit');
+    expect(summaryHtml).toContain('Client actions');
+    expect(summaryHtml).not.toContain('Save Changes');
+
+    const editHtml = renderToStaticMarkup(
+      <ClientEditor
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        initialMode="edit"
         keychainStatus={KEYCHAIN_UNAVAILABLE}
         onCreated={vi.fn()}
         onUpdated={vi.fn()}
         onDeleted={vi.fn()}
       />,
     );
-    expect(html).toContain('Reveal Secret');
-    expect(html).toContain('Clear Secret');
-    expect(html).toContain('Keychain');
-    expect(html).toContain('client_secret_basic');
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save Changes');
+    expect(editHtml).toContain('Clear Secret');
+    expect(editHtml).toContain('client_secret_basic');
   });
 
   it('renders sequential Experiment, NewExperimentModal, 3-column Runs, Inspector, and Settings cleanly', () => {
