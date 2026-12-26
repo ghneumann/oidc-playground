@@ -7,7 +7,7 @@ import { EmptyState } from './components/EmptyState.js';
 import { JsonViewer } from './components/JsonViewer.js';
 import { StatusBadge } from './components/StatusBadge.js';
 import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel } from './features/experiments/index.js';
+import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
 import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index.js';
 import { RunTimelinePanel } from './features/runs/index.js';
 import { ServerEditor } from './features/servers/index.js';
@@ -76,6 +76,7 @@ describe('renderer UI smoke rendering', () => {
     expect(html).toContain('OIDC Playground');
     expect(html).toContain('JWT Scratchpad');
     expect(html).toContain('Settings / Export-Import');
+    expect(html).toContain('Collapse sidebar');
   });
 
   it('renders shared UI primitives cleanly', () => {
@@ -115,8 +116,8 @@ describe('renderer UI smoke rendering', () => {
     expect(openModalHtml).toContain('Delete server?');
   });
 
-  it('renders WorkspaceSidebar with hierarchical tree and keyring status pill', () => {
-    const html = renderToStaticMarkup(
+  it('renders WorkspaceSidebar in both expanded tree and collapsed icon rail states', () => {
+    const expandedHtml = renderToStaticMarkup(
       <WorkspaceSidebar
         servers={[SAMPLE_SERVER]}
         clients={[SAMPLE_CLIENT]}
@@ -128,20 +129,52 @@ describe('renderer UI smoke rendering', () => {
         selectedExperimentId={null}
         isCreatingServer={false}
         creatingClientForServerId={null}
-        busyExperimentClientId={null}
+        collapsed={false}
+        onToggleCollapsed={vi.fn()}
         onSelectServer={vi.fn()}
         onSelectClient={vi.fn()}
         onSelectExperiment={vi.fn()}
         onStartCreateServer={vi.fn()}
         onStartCreateClient={vi.fn()}
-        onCreateDefaultExperiment={vi.fn()}
+        onStartCreateExperiment={vi.fn()}
         onSelectView={vi.fn()}
       />,
     );
-    expect(html).toContain('Local Mock IdP');
-    expect(html).toContain('Confidential Client');
-    expect(html).toContain('Auth Code + PKCE');
-    expect(html).toContain('Keyring Unavailable');
+    expect(expandedHtml).toContain('data-collapsed="false"');
+    expect(expandedHtml).toContain('Collapse sidebar');
+    expect(expandedHtml).toContain('Local Mock IdP');
+    expect(expandedHtml).toContain('Confidential Client');
+    expect(expandedHtml).toContain('Auth Code + PKCE');
+    expect(expandedHtml).toContain('Keyring Unavailable');
+
+    const collapsedHtml = renderToStaticMarkup(
+      <WorkspaceSidebar
+        servers={[SAMPLE_SERVER]}
+        clients={[SAMPLE_CLIENT]}
+        experiments={[SAMPLE_EXPERIMENT]}
+        keychainStatus={KEYCHAIN_UNAVAILABLE}
+        activeView="experiment"
+        selectedServerId={SAMPLE_SERVER.id}
+        selectedClientId={SAMPLE_CLIENT.id}
+        selectedExperimentId={SAMPLE_EXPERIMENT.id}
+        isCreatingServer={false}
+        creatingClientForServerId={null}
+        collapsed={true}
+        onToggleCollapsed={vi.fn()}
+        onSelectServer={vi.fn()}
+        onSelectClient={vi.fn()}
+        onSelectExperiment={vi.fn()}
+        onStartCreateServer={vi.fn()}
+        onStartCreateClient={vi.fn()}
+        onStartCreateExperiment={vi.fn()}
+        onSelectView={vi.fn()}
+      />,
+    );
+    expect(collapsedHtml).toContain('data-collapsed="true"');
+    expect(collapsedHtml).toContain('Expand sidebar');
+    expect(collapsedHtml).toContain('JWT Scratchpad');
+    expect(collapsedHtml).toContain('Settings / Export-Import');
+    expect(collapsedHtml).not.toContain('Filter workspace');
   });
 
   it('renders ServerEditor endpoints table and discovery controls', () => {
@@ -180,7 +213,7 @@ describe('renderer UI smoke rendering', () => {
     expect(html).toContain('client_secret_basic');
   });
 
-  it('renders SettingsView and Issue #9/#10 mount slot panels cleanly', () => {
+  it('renders sequential Experiment, NewExperimentModal, 3-column Runs, Inspector, and Settings cleanly', () => {
     const settingsHtml = renderToStaticMarkup(
       <SettingsView
         keychainStatus={KEYCHAIN_UNAVAILABLE}
@@ -193,19 +226,42 @@ describe('renderer UI smoke rendering', () => {
     expect(settingsHtml).toContain('Export JSON');
     expect(settingsHtml).toContain('Import Workspace');
 
-    const expHtml = renderToStaticMarkup(
+    const modalHtml = renderToStaticMarkup(
+      <NewExperimentModal
+        open={true}
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        defaultName="New Experiment"
+        onCreated={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(modalHtml).toContain('Auth Code + PKCE');
+    expect(modalHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
+    expect(modalHtml).toContain('Blank Experiment');
+
+    const expBuilderHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
         experiment={SAMPLE_EXPERIMENT}
-        activeRun={null}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        initialMode="builder"
         onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
         onExperimentChanged={vi.fn()}
         onExperimentDeleted={vi.fn()}
       />,
     );
-    expect(expHtml).toContain('Auth Code + PKCE');
-    expect(expHtml).toContain('Issue #9');
+    expect(expBuilderHtml).toContain('Auth Code + PKCE');
+    expect(expBuilderHtml).toContain('Builder');
+    expect(expBuilderHtml).toContain('Runs');
+    expect(expBuilderHtml).not.toContain('data-slot');
+    expect(expBuilderHtml).not.toContain('Starter Templates');
 
     const runsHtml = renderToStaticMarkup(
       <RunTimelinePanel
@@ -218,9 +274,13 @@ describe('renderer UI smoke rendering', () => {
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
+        onRunAgain={vi.fn()}
       />,
     );
-    expect(runsHtml).toContain('Run Execution &amp; Step Timeline');
+    expect(runsHtml).toContain('History');
+    expect(runsHtml).toContain('Step Timeline');
+    expect(runsHtml).toContain('Step Inspector');
+    expect(runsHtml).toContain('Run Again');
 
     const inspectorHtml = renderToStaticMarkup(
       <RunInspectorPanel
@@ -230,7 +290,8 @@ describe('renderer UI smoke rendering', () => {
         selectedStepId={null}
       />,
     );
-    expect(inspectorHtml).toContain('Issue #10');
+    expect(inspectorHtml).toContain('Step Inspector');
+    expect(inspectorHtml).not.toContain('data-issue');
 
     const scratchpadHtml = renderToStaticMarkup(<JwtScratchpadView servers={[SAMPLE_SERVER]} />);
     expect(scratchpadHtml).toContain('JWT Scratchpad');

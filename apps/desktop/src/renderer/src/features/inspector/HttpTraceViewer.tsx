@@ -1,4 +1,4 @@
-import type { HttpTrace, RunStep } from '@oidc-playground/shared';
+import type { HttpTrace } from '@oidc-playground/shared';
 import { ChevronDown, ChevronRight, Globe, Terminal } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { CopyButton } from '../../components/CopyButton.js';
@@ -10,11 +10,9 @@ import { formatElapsedDuration } from './time-utils.js';
 
 export interface HttpTraceViewerProps {
   traces: HttpTrace[];
-  steps: RunStep[];
   selectedStepId: string | null;
 }
 
-type TraceScope = 'selected_step' | 'all_run';
 type BodyFormatMode = 'formatted' | 'raw';
 
 function getStatusTone(status: number | null): BadgeTone {
@@ -176,11 +174,9 @@ function TraceBodyBlock({
 
 function HttpTraceCard({
   trace,
-  stepName,
   redactSecrets,
 }: {
   trace: HttpTrace;
-  stepName: string | null;
   redactSecrets: boolean;
 }) {
   const [bodyMode, setBodyMode] = useState<BodyFormatMode>('formatted');
@@ -221,16 +217,7 @@ function HttpTraceCard({
         />
       </div>
 
-      <div className="space-y-1">
-        <p className="font-mono text-[11px] leading-relaxed break-all text-slate-200">
-          {trace.url}
-        </p>
-        {stepName ? (
-          <p className="text-[11px] text-slate-400">
-            Step: <span className="font-medium text-slate-300">{stepName}</span>
-          </p>
-        ) : null}
-      </div>
+      <p className="font-mono text-[11px] leading-relaxed break-all text-slate-200">{trace.url}</p>
 
       <div className="space-y-1.5">
         <HeadersSection title="Request Headers" headers={trace.requestHeaders} />
@@ -290,68 +277,21 @@ function HttpTraceCard({
   );
 }
 
-export function HttpTraceViewer({ traces, steps, selectedStepId }: HttpTraceViewerProps) {
-  const [scope, setScope] = useState<TraceScope>('selected_step');
+export function HttpTraceViewer({ traces, selectedStepId }: HttpTraceViewerProps) {
   const [redactSecrets, setRedactSecrets] = useState(true);
 
-  const stepNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const step of steps) {
-      map.set(step.id, step.name);
-    }
-    return map;
-  }, [steps]);
-
-  const orderedTraces = useMemo(() => [...traces].sort((a, b) => a.seq - b.seq), [traces]);
-
-  const effectiveScope: TraceScope = selectedStepId ? scope : 'all_run';
   const visibleTraces = useMemo(() => {
-    if (effectiveScope === 'selected_step' && selectedStepId) {
-      return orderedTraces.filter((trace) => trace.runStepId === selectedStepId);
+    if (!selectedStepId) {
+      return [];
     }
-    return orderedTraces;
-  }, [effectiveScope, orderedTraces, selectedStepId]);
+    return traces
+      .filter((trace) => trace.runStepId === selectedStepId)
+      .sort((a, b) => a.seq - b.seq);
+  }, [traces, selectedStepId]);
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
-        {selectedStepId ? (
-          <fieldset className="m-0 border-0 p-0">
-            <legend className="visually-hidden">HTTP trace scope</legend>
-            <div className="grid grid-cols-2 rounded-md border border-slate-800 bg-slate-950 p-0.5">
-              <button
-                type="button"
-                aria-pressed={effectiveScope === 'selected_step'}
-                onClick={() => setScope('selected_step')}
-                className={`rounded px-2 py-1 text-xs font-medium transition ${
-                  effectiveScope === 'selected_step'
-                    ? 'bg-slate-800 text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                Selected step
-              </button>
-              <button
-                type="button"
-                aria-pressed={effectiveScope === 'all_run'}
-                onClick={() => setScope('all_run')}
-                className={`rounded px-2 py-1 text-xs font-medium transition ${
-                  effectiveScope === 'all_run'
-                    ? 'bg-slate-800 text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                All run traces ({orderedTraces.length})
-              </button>
-            </div>
-          </fieldset>
-        ) : (
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Showing all run traces</span>
-            <span className="font-mono tabular-nums">{orderedTraces.length} total</span>
-          </div>
-        )}
-
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-2.5">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
           <input
             type="checkbox"
@@ -367,27 +307,14 @@ export function HttpTraceViewer({ traces, steps, selectedStepId }: HttpTraceView
       {visibleTraces.length === 0 ? (
         <EmptyState
           icon={<Globe className="h-5 w-5 text-slate-400" aria-hidden="true" />}
-          title={
-            effectiveScope === 'selected_step'
-              ? 'No HTTP traces for this step'
-              : 'No HTTP traces recorded yet'
-          }
-          description={
-            effectiveScope === 'selected_step'
-              ? 'Browser-based authorize steps do not emit outbound HTTP traces. Select a token or userinfo step, or switch to All run traces.'
-              : 'Execute a token exchange, userinfo, or token refresh step to inspect raw HTTP requests and responses.'
-          }
+          title="No HTTP traces for this step"
+          description="This step has not recorded any outbound HTTP requests yet."
           className="px-4 py-8"
         />
       ) : (
         <div className="space-y-3">
           {visibleTraces.map((trace) => (
-            <HttpTraceCard
-              key={trace.id}
-              trace={trace}
-              stepName={stepNameById.get(trace.runStepId) ?? null}
-              redactSecrets={redactSecrets}
-            />
+            <HttpTraceCard key={trace.id} trace={trace} redactSecrets={redactSecrets} />
           ))}
         </div>
       )}

@@ -1,14 +1,20 @@
 import type { ClientDTO, Experiment, Run, RunSummary, Server } from '@oidc-playground/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { RUN_CONTEXT_TARGET } from '../inspector/step-inspector-utils.js';
 import { RunTimelinePanel } from './RunTimelinePanel.js';
 import {
   buildAdHocStepInput,
   buildPendingStepPatch,
   formatDurationMs,
+  formatRelativeRunTime,
+  formatRunStepProgress,
+  getDefaultSelectedTarget,
+  getNextRunHydrationState,
   getRunExecutionCapabilities,
   getRunPriorSteps,
   resolveWaitingAuthorizeUrl,
+  shouldSkipRunFetch,
 } from './run-utils.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -65,7 +71,11 @@ function makeSampleRun(overrides: Partial<Run> = {}): Run {
     serverId: SAMPLE_SERVER.id,
     executionMode: 'step_by_step',
     status: 'paused',
-    context: { stepOutputs: {} },
+    context: {
+      idToken: 'header.payload.sig',
+      accessToken: 'at-123',
+      stepOutputs: {},
+    },
     steps: [
       {
         id: '55555555-5555-4555-8555-555555555555',
@@ -84,7 +94,7 @@ function makeSampleRun(overrides: Partial<Run> = {}): Run {
         },
         status: 'succeeded',
         inputsResolved: {},
-        outputs: { code: 'auth-code-123' },
+        outputs: { code: 'auth-code-123', stateMatched: true },
         errorMessage: null,
         traceIds: [],
         startedAt: NOW,
@@ -125,6 +135,88 @@ describe('run-utils', () => {
     expect(formatDurationMs(null, NOW)).toBeNull();
     expect(formatDurationMs(NOW, '2026-01-01T00:00:00.045Z')).toBe('45ms');
     expect(formatDurationMs(NOW, LATER)).toBe('1.25s');
+  });
+
+  it('formats relative run timestamps and step progress counters', () => {
+    const baseMs = Date.parse('2026-01-10T12:00:00.000Z');
+    expect(formatRelativeRunTime('2026-01-10T11:59:35.000Z', baseMs)).toBe('Just now');
+    expect(formatRelativeRunTime('2026-01-10T11:55:00.000Z', baseMs)).toBe('5m ago');
+    expect(formatRelativeRunTime('2026-01-10T09:00:00.000Z', baseMs)).toBe('3h ago');
+    expect(formatRelativeRunTime('2026-01-09T10:00:00.000Z', baseMs)).toBe('Yesterday');
+    expect(formatRelativeRunTime('2026-01-06T12:00:00.000Z', baseMs)).toBe('4d ago');
+    expect(formatRelativeRunTime('2025-12-20T12:00:00.000Z', baseMs)).toBe('2025-12-20');
+
+    const pausedRun = makeSampleRun({ status: 'paused' });
+    const summary: RunSummary = {
+      id: pausedRun.id,
+      experimentId: pausedRun.experimentId,
+      clientId: pausedRun.clientId,
+      serverId: pausedRun.serverId,
+      status: pausedRun.status,
+      executionMode: pausedRun.executionMode,
+      stepCount: pausedRun.steps.length,
+      startedAt: pausedRun.startedAt,
+      completedAt: pausedRun.completedAt,
+    };
+    expect(formatRunStepProgress(summary, pausedRun)).toBe('1/2');
+    expect(formatRunStepProgress({ ...summary, status: 'completed', stepCount: 4 }, null)).toBe(
+      '4/4',
+    );
+    expect(formatRunStepProgress({ ...summary, status: 'pending', stepCount: 3 }, null)).toBe(
+      '0/3',
+    );
+    expect(formatRunStepProgress({ ...summary, status: 'failed', stepCount: 3 }, null)).toBe(
+      '3 steps',
+    );
+  });
+
+  it('selects active step, first step, or Run Context as default inspector target', () => {
+    expect(getDefaultSelectedTarget(null)).toBeNull();
+    expect(getDefaultSelectedTarget(makeSampleRun({ steps: [] }))).toBe(RUN_CONTEXT_TARGET);
+
+    const paused = makeSampleRun();
+    expect(getDefaultSelectedTarget(paused)).toBe('55555555-5555-4555-8555-555555555555');
+
+    const secondStep = paused.steps[1];
+    const firstStep = paused.steps[0];
+    if (!firstStep || !secondStep) {
+      throw new Error('Expected steps');
+    }
+    const runningStepTwo = makeSampleRun({
+      status: 'running',
+      steps: [firstStep, { ...secondStep, status: 'running' }],
+    });
+    expect(getDefaultSelectedTarget(runningStepTwo)).toBe(secondStep.id);
+  });
+
+  it('clears hydratedRunIdRef on run switch so returning to a previously live-hydrated run reloads from disk', () => {
+    const runA = makeSampleRun({ id: '44444444-4444-4444-8444-444444444444' });
+    const runBId = '88888888-8888-4888-8888-888888888888';
+
+    // 1. Live push hydrates runA and effect consumes it
+    let hydrated = getNextRunHydrationState(runA.id, runA);
+    expect(hydrated.nextHydratedRunId).toBe(runA.id);
+    expect(hydrated.nextSelectedRun).toBe(runA);
+    expect(shouldSkipRunFetch(runA.id, hydrated.nextHydratedRunId)).toBe(true);
+
+    // 2. api.startRun resolves for runA again (selectedRunId unchanged -> hydrated stays runA.id)
+    hydrated = getNextRunHydrationState(runA.id, runA);
+    expect(hydrated.nextHydratedRunId).toBe(runA.id);
+
+    // 3. User switches to runB (no liveRun) -> MUST clear hydratedRunId
+    const switchToB = getNextRunHydrationState(runBId);
+    expect(switchToB.nextHydratedRunId).toBeNull();
+    expect(switchToB.nextSelectedRun).toBeUndefined();
+    expect(shouldSkipRunFetch(runBId, switchToB.nextHydratedRunId)).toBe(false);
+
+    // 4. User clicks back to runA -> MUST NOT skip fetch
+    const switchBackToA = getNextRunHydrationState(runA.id);
+    expect(switchBackToA.nextHydratedRunId).toBeNull();
+    expect(shouldSkipRunFetch(runA.id, switchBackToA.nextHydratedRunId)).toBe(false);
+
+    // 5. Clearing selection sets nextSelectedRun to null and clears hydratedRunId
+    const cleared = getNextRunHydrationState(null);
+    expect(cleared).toEqual({ nextHydratedRunId: null, nextSelectedRun: null });
   });
 
   it('computes execution capabilities for paused, waiting_callback, and completed runs', () => {
@@ -242,8 +334,8 @@ describe('run-utils', () => {
   });
 });
 
-describe('RunTimelinePanel SSR rendering', () => {
-  it('renders waiting_callback banner with Copy URL, Open in Browser, and Cancel Run', () => {
+describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
+  it('renders Run History, waiting_callback banner, and contextual Authorize inspector together', () => {
     const baseStep = makeSampleRun().steps[0];
     if (!baseStep) {
       throw new Error('Expected sample step');
@@ -282,17 +374,26 @@ describe('RunTimelinePanel SSR rendering', () => {
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
+        onRunAgain={vi.fn()}
       />,
     );
 
+    // Col 1: Run History + Run Again
+    expect(html).toContain('History');
+    expect(html).toContain('Run Again');
+    // Col 2: Waiting callback banner + Run Context item
     expect(html).toContain('Waiting for Loopback Callback');
     expect(html).toContain('http://127.0.0.1:4900/authorize?client_id=demo-client');
     expect(html).toContain('Copy URL');
-    expect(html).toContain('Open in Browser');
-    expect(html).toContain('Cancel Run');
+    expect(html).toContain('Open Browser');
+    expect(html).toContain('Cancel');
+    expect(html).toContain('Run Context / Latest Tokens');
+    // Col 3: Contextual authorize step inspector
+    expect(html).toContain('Callback &amp; Params');
+    expect(html).toContain('Inputs &amp; Outputs');
   });
 
-  it('renders template/ad-hoc badges, pending edit/remove controls, and + Add Step on completed runs', () => {
+  it('renders template/ad-hoc badges, pending edit/remove controls, and Add Ad-Hoc Step on paused & completed runs', () => {
     const pausedRun = makeSampleRun({ status: 'paused' });
     const pausedHtml = renderToStaticMarkup(
       <RunTimelinePanel
@@ -316,7 +417,11 @@ describe('RunTimelinePanel SSR rendering', () => {
     expect(pausedHtml).toContain('Edit pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).toContain('Remove pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).not.toContain('Edit pending step Authorize (PKCE)');
-    expect(pausedHtml).toContain('+ Add Step');
+    expect(pausedHtml).toContain('Add Ad-Hoc Step');
+    // Col 3 shows Token Exchange contextual tabs
+    expect(pausedHtml).toContain('Tokens');
+    expect(pausedHtml).toContain('HTTP');
+    expect(pausedHtml).toContain('Inputs &amp; Outputs');
 
     const baseStep = makeSampleRun().steps[0];
     if (!baseStep) {
@@ -334,13 +439,15 @@ describe('RunTimelinePanel SSR rendering', () => {
         experiment={SAMPLE_EXPERIMENT}
         runs={[]}
         selectedRun={completedRun}
-        selectedStepId={null}
+        selectedStepId={RUN_CONTEXT_TARGET}
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
       />,
     );
-    expect(completedHtml).toContain('+ Add Step');
+    expect(completedHtml).toContain('Add Ad-Hoc Step');
     expect(completedHtml).toContain('Completed');
+    expect(completedHtml).toContain('Latest Tokens');
+    expect(completedHtml).toContain('Full Context');
   });
 });

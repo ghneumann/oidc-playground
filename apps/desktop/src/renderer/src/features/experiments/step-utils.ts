@@ -2,6 +2,7 @@ import {
   type AuthorizeOpenMode,
   type AuthorizeStepConfig,
   DEFAULT_FROM_CONTEXT_SOURCE,
+  type ExecutionMode,
   type Experiment,
   type ExperimentStep,
   type StepConfig,
@@ -12,6 +13,40 @@ import {
   type ValueSource,
   httpUrlSchema,
 } from '@oidc-playground/shared';
+
+export type RunLaunchKind = 'browser' | 'copy_url' | 'step_by_step';
+
+export interface RunLaunchOptionMeta {
+  kind: RunLaunchKind;
+  label: string;
+  description: string;
+  executionMode: ExecutionMode;
+}
+
+export const RUN_LAUNCH_OPTIONS: readonly RunLaunchOptionMeta[] = [
+  {
+    kind: 'browser',
+    label: 'Run All (Browser)',
+    description: 'Auto-execute all steps and open the system browser',
+    executionMode: 'auto',
+  },
+  {
+    kind: 'copy_url',
+    label: 'Run & Copy URL (Incognito)',
+    description: 'Copy the authorize URL to open in a private window',
+    executionMode: 'auto',
+  },
+  {
+    kind: 'step_by_step',
+    label: 'Run Step-by-Step',
+    description: 'Pause after each step so you can inspect or add steps',
+    executionMode: 'step_by_step',
+  },
+] as const;
+
+export function getPrimaryRunAction(defaultExecutionMode: ExecutionMode): RunLaunchKind {
+  return defaultExecutionMode === 'step_by_step' ? 'step_by_step' : 'browser';
+}
 
 export type StarterTemplateId = 'auth_code_pkce' | 'full_oidc_refresh' | 'blank';
 
@@ -499,4 +534,91 @@ export function areExperimentDraftsEqual(
     return false;
   }
   return JSON.stringify(draft.steps) === JSON.stringify(experiment.steps);
+}
+
+export function formatValueSourceSummary(
+  source: ValueSource,
+  priorSteps?: readonly PriorStepOption[],
+): string {
+  switch (source.mode) {
+    case 'omit':
+      return 'omitted';
+    case 'literal': {
+      const val = source.value;
+      if (val.length === 0) {
+        return 'literal ""';
+      }
+      const display = val.length > 18 ? `${val.slice(0, 15)}…` : val;
+      return `literal "${display}"`;
+    }
+    case 'from_context': {
+      if (source.fromStepId) {
+        const match = priorSteps?.find((step) => step.id === source.fromStepId);
+        return match ? `from #${match.position + 1}` : 'from pinned step';
+      }
+      return 'from context';
+    }
+  }
+}
+
+/**
+ * Produces a concise 1-line summary of an ExperimentStep for collapsed Builder step cards.
+ */
+export function summarizeStep(
+  step: ExperimentStep,
+  options?: {
+    priorSteps?: readonly PriorStepOption[];
+    clientDefaultScopes?: string;
+  },
+): string {
+  switch (step.type) {
+    case 'authorize': {
+      const parts: string[] = [`PKCE ${step.config.pkceMode}`];
+      const rawScopes = step.config.scopes;
+      if (rawScopes !== undefined) {
+        const trimmed = rawScopes.trim();
+        parts.push(trimmed.length > 0 ? trimmed : 'no scope');
+      } else if (options?.clientDefaultScopes?.trim()) {
+        parts.push(options.clientDefaultScopes.trim());
+      } else {
+        parts.push('default scopes');
+      }
+      if (step.config.openMode === 'copy_url') {
+        parts.push('Copy URL');
+      }
+      if (step.config.prompt?.trim()) {
+        parts.push(`prompt=${step.config.prompt.trim()}`);
+      }
+      if (
+        step.config.codeVerifierOverride?.trim() ||
+        step.config.stateOverride?.trim() ||
+        step.config.nonceOverride?.trim()
+      ) {
+        parts.push('overrides');
+      }
+      return parts.join(' · ');
+    }
+    case 'token_exchange': {
+      const parts: string[] = [
+        `code: ${formatValueSourceSummary(step.config.code, options?.priorSteps)}`,
+        `verifier: ${formatValueSourceSummary(step.config.codeVerifier, options?.priorSteps)}`,
+      ];
+      if (step.config.redirectUriOverride?.trim()) {
+        parts.push('redirect override');
+      }
+      return parts.join(' · ');
+    }
+    case 'userinfo': {
+      return `${step.config.method} · token: ${formatValueSourceSummary(step.config.accessToken, options?.priorSteps)}`;
+    }
+    case 'token_refresh': {
+      const parts: string[] = [
+        `refresh_token: ${formatValueSourceSummary(step.config.refreshToken, options?.priorSteps)}`,
+      ];
+      if (step.config.scope?.trim()) {
+        parts.push(`scope: ${step.config.scope.trim()}`);
+      }
+      return parts.join(' · ');
+    }
+  }
 }

@@ -94,3 +94,50 @@ export function getNextDefaultExperimentName(existingExperiments: readonly Exper
   }
   return `${base} ${counter}`;
 }
+
+export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'oidc-playground.sidebarCollapsed';
+
+function resolveBrowserStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore storage access errors in restricted/headless contexts.
+  }
+  return null;
+}
+
+/**
+ * Safely reads the persisted sidebar collapsed preference from `localStorage`.
+ * Falls back to `false` in SSR/Node tests or if storage throws.
+ */
+export function readSidebarCollapsed(storage?: Pick<Storage, 'getItem'> | null): boolean {
+  try {
+    const target = storage === undefined ? resolveBrowserStorage() : storage;
+    if (!target) {
+      return false;
+    }
+    return target.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely persists the sidebar collapsed preference to `localStorage`.
+ */
+export function writeSidebarCollapsed(
+  collapsed: boolean,
+  storage?: Pick<Storage, 'setItem'> | null,
+): void {
+  try {
+    const target = storage === undefined ? resolveBrowserStorage() : storage;
+    if (!target) {
+      return;
+    }
+    target.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // Ignore storage write failures (quota exceeded / restricted environment).
+  }
+}
