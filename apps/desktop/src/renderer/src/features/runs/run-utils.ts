@@ -223,7 +223,7 @@ export function getRunExecutionCapabilities(run: Run | null): {
     hasPendingSteps,
     canStepNext: !isActivelyExecuting && !isTerminal && hasPendingSteps,
     canContinue: !isActivelyExecuting && !isTerminal && hasPendingSteps,
-    canCancel: isActivelyExecuting || run.status === 'paused' || run.status === 'pending',
+    canCancel: isActivelyExecuting,
     canAppendStep: !isActivelyExecuting,
   };
 }

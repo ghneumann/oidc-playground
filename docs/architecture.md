@@ -291,14 +291,14 @@ See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-a
    - **Client view**: `client_id`, secret input (with keychain badge, reveal/clear, and explicit plaintext fallback prompt if keyring unavailable), `tokenAuthMethod`, `redirect_uri`, default scopes.
 3. **Experiment Header & Sequential Modes (`features/experiments`, `features/runs`, `features/inspector`)**:
    - **Minimal fixed header**: Experiment name, segmented **`Builder | Runs (N)`** toggle, and primary **`Run ▾`** split button (`Run All (Browser)`, `Run & Copy URL (Incognito)`, `Run Step-by-Step`) that auto-saves dirty Builder edits and switches directly to **`Runs`** focused on the live Run.
-   - **`Builder` mode (full-width)**: dedicated exclusively to pipeline authoring — ordered **collapsible Step Cards** showing a 1-line summary when collapsed and expanding on click to edit config, `ValueSource` (`from_context`/`literal`/`omit`), and negative-testing overrides; clean Save/Discard dirty-state controls, Duplicate (`onExperimentCreated`), and Delete.
+   - **`Builder` mode (full-width)**: dedicated exclusively to pipeline authoring — ordered **collapsible Step Cards** showing a 1-line summary when collapsed and expanding on click to edit config, `ValueSource` (`from_context`/`literal`/`omit`), and negative-testing overrides; **`+ Add Step ▾`** dropdown (`AddStepDropdown`) with step icons and descriptions; clean Save/Discard dirty-state controls, Duplicate (`onExperimentCreated`), and Delete.
    - **`Runs` mode (3-column Master-Detail)**:
-     - **Col 1 — Run History (~210px)**: compact past runs list (status badge, relative timestamp, step count, delete) + **`+ Run Again`**.
-     - **Col 2 — Step Execution Timeline (~300px)**: Run controls (`Run Next Step`, `Continue Remaining`, `Cancel`, live `waiting_callback` banner), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration), and **`+ Add Ad-Hoc Step`** + inline edit/remove for unexecuted `pending` steps.
-     - **Col 3 — Selected Step Inspector (flex-1)**: contextual tabs matched strictly to the clicked step:
-       - `token_exchange` / `token_refresh`: **Tokens** (`ID` / `Access` / `Refresh`, JWKS/OIDC checklist, live expiry countdown), **HTTP** (raw trace + Copy as cURL with default secret redaction), **Inputs & Outputs**
+     - **Col 1 — Run History (~210px)**: compact past runs list (status badge, relative timestamp, step count, delete), with **`Start First Run`** in the empty state.
+     - **Col 2 — Step Execution Timeline (~300px)**: pinned debugger toolbar (**`Next Step`** / **`Run All`** when paused; **`Stop`** only while actively executing), compact live `waiting_callback` banner (with `Cancel`, `Open Browser`, and `Copy URL`), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration, edit/remove for unexecuted `pending` steps), and a sticky-footer **`+ Add Ad-Hoc Step ▾`** dropdown opening a shared modal **`RunStepDialog`** (also used when editing `pending` steps).
+     - **Col 3 — Selected Step Inspector (flex-1)**: step-level error banner positioned above the contextual tab bar (failed HTTP steps with no emitted tokens/claims default to **HTTP**), with tabs matched strictly to the clicked step:
+       - `token_exchange` / `token_refresh`: **Tokens** (`ID` / `Access` / `Refresh`; Decoded Header & Payload prioritized above a collapsed-by-default OIDC claim validation checklist, plus live expiry countdown), **HTTP** (raw trace + Copy as cURL with default secret redaction), **Inputs & Outputs**
        - `authorize`: **Callback & Params** (`state` match, received `code`/query params, PKCE/state/nonce, Authorize URL), **Inputs & Outputs**
-       - `userinfo`: **Claims Response**, **HTTP**, **Inputs & Outputs**
+       - `userinfo`: **Claims Response** (`Table | JSON` toggle, defaulting to Table with standard identity claims sorted first), **HTTP**, **Inputs & Outputs**
        - `"Run Context / Latest Tokens"`: latest active tokens + full `RunContext` JSON
 
 ---

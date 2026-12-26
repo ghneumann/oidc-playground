@@ -2,6 +2,8 @@ import type { ClaimCheckStatus, JwtClaimCheck, JwtInspectionResult } from '@oidc
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Eye,
   EyeOff,
@@ -11,7 +13,7 @@ import {
   ShieldX,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { CopyButton } from '../../components/CopyButton.js';
 import { JsonViewer } from '../../components/JsonViewer.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
@@ -24,6 +26,7 @@ export interface JwtInspectionViewProps {
   sourceLabel?: string | null;
   tokenKindLabel?: string;
   initialNowMs?: number;
+  defaultValidationExpanded?: boolean;
 }
 
 const CHECK_STYLES: Record<
@@ -150,9 +153,12 @@ export function JwtInspectionView({
   sourceLabel,
   tokenKindLabel,
   initialNowMs,
+  defaultValidationExpanded = false,
 }: JwtInspectionViewProps) {
   const [showRawToken, setShowRawToken] = useState(false);
+  const [validationExpanded, setValidationExpanded] = useState(defaultValidationExpanded);
   const [nowMs, setNowMs] = useState<number>(() => initialNowMs ?? Date.now());
+  const validationPanelId = useId();
 
   const hasExpClaim = useMemo(() => {
     if (result.format !== 'jwt') {
@@ -167,6 +173,11 @@ export function JwtInspectionView({
   useEffect(() => {
     setNowMs(result.raw ? (initialNowMs ?? Date.now()) : Date.now());
   }, [result.raw, initialNowMs]);
+
+  useEffect(() => {
+    void result.raw;
+    setValidationExpanded(defaultValidationExpanded);
+  }, [result.raw, defaultValidationExpanded]);
 
   useEffect(() => {
     if (result.format !== 'jwt' || !hasExpClaim) {
@@ -187,6 +198,51 @@ export function JwtInspectionView({
         : [],
     [result.format, result.payload, result.timestamps, nowMs],
   );
+
+  const validationSummary = useMemo(() => {
+    let passCount = 0;
+    let warnCount = 0;
+    let failCount = 0;
+    let skippedCount = 0;
+    const issueChecks: JwtClaimCheck[] = [];
+
+    for (const check of result.checks) {
+      if (check.status === 'pass') {
+        passCount += 1;
+      } else if (check.status === 'warn') {
+        warnCount += 1;
+        issueChecks.push(check);
+      } else if (check.status === 'fail') {
+        failCount += 1;
+        issueChecks.push(check);
+      } else {
+        skippedCount += 1;
+      }
+    }
+
+    const overallTone: 'danger' | 'warning' | 'success' | 'neutral' =
+      failCount > 0 ? 'danger' : warnCount > 0 ? 'warning' : passCount > 0 ? 'success' : 'neutral';
+
+    const overallLabel =
+      failCount > 0
+        ? `${failCount} failed`
+        : warnCount > 0
+          ? `${warnCount} ${warnCount === 1 ? 'warning' : 'warnings'}`
+          : passCount > 0
+            ? 'All passed'
+            : 'Skipped';
+
+    return {
+      passCount,
+      warnCount,
+      failCount,
+      skippedCount,
+      total: result.checks.length,
+      overallTone,
+      overallLabel,
+      issueChecks,
+    };
+  }, [result.checks]);
 
   const expRow = timestampRows.find((row) => row.claim === 'exp') ?? null;
 
@@ -293,20 +349,86 @@ export function JwtInspectionView({
         </NoticeBanner>
       ) : null}
 
-      <section aria-label="OIDC claim validation checklist" className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            OIDC Claim Validation Checklist
-          </h3>
-          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-            {result.checks.filter((c) => c.status === 'pass').length}/{result.checks.length} passed
-          </span>
-        </div>
-        <ul className="space-y-1.5">
-          {result.checks.map((check) => (
-            <ClaimCheckRow key={check.claim} check={check} />
-          ))}
-        </ul>
+      <div className={compact ? 'space-y-3' : 'grid gap-4 lg:grid-cols-2'}>
+        <JsonViewer
+          title="Decoded Header"
+          value={result.header}
+          maxHeightClassName={compact ? 'max-h-56' : 'max-h-80'}
+        />
+        <JsonViewer
+          title="Decoded Payload"
+          value={result.payload}
+          maxHeightClassName={compact ? 'max-h-80' : 'max-h-80'}
+        />
+      </div>
+
+      <section
+        aria-label="OIDC claim validation checklist"
+        className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60"
+      >
+        <button
+          type="button"
+          onClick={() => setValidationExpanded((prev) => !prev)}
+          aria-expanded={validationExpanded}
+          aria-controls={validationPanelId}
+          className="flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition hover:bg-slate-800/50 focus-visible:outline-2 focus-visible:outline-sky-400"
+        >
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="text-slate-400">
+                {validationExpanded ? (
+                  <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+              </span>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                OIDC Claim Validation Checklist
+              </h3>
+              <StatusBadge
+                tone={validationSummary.overallTone}
+                label={validationSummary.overallLabel}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
+              <span className="text-emerald-300/90">{validationSummary.passCount} pass</span>
+              {validationSummary.warnCount > 0 ? (
+                <span className="text-amber-300/90">{validationSummary.warnCount} warn</span>
+              ) : null}
+              {validationSummary.failCount > 0 ? (
+                <span className="text-rose-300/90">{validationSummary.failCount} fail</span>
+              ) : null}
+              {validationSummary.skippedCount > 0 ? (
+                <span className="text-slate-400">{validationSummary.skippedCount} skipped</span>
+              ) : null}
+            </div>
+          </div>
+
+          {!validationExpanded && validationSummary.issueChecks.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 pl-6 text-[11px] text-slate-300">
+              <span className="text-slate-400">Attention:</span>
+              {validationSummary.issueChecks.map((check) => (
+                <code
+                  key={check.claim}
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${CHECK_STYLES[check.status].badge}`}
+                >
+                  {check.claim} ({check.status})
+                </code>
+              ))}
+            </div>
+          ) : null}
+        </button>
+
+        {validationExpanded ? (
+          <div id={validationPanelId} className="border-t border-slate-800 bg-slate-950/40 p-3">
+            <ul className="space-y-1.5">
+              {result.checks.map((check) => (
+                <ClaimCheckRow key={check.claim} check={check} />
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       {timestampRows.length > 0 ? (
@@ -372,19 +494,6 @@ export function JwtInspectionView({
           </div>
         </section>
       ) : null}
-
-      <div className={compact ? 'space-y-3' : 'grid gap-4 lg:grid-cols-2'}>
-        <JsonViewer
-          title="Decoded Header"
-          value={result.header}
-          maxHeightClassName={compact ? 'max-h-56' : 'max-h-80'}
-        />
-        <JsonViewer
-          title="Decoded Payload"
-          value={result.payload}
-          maxHeightClassName={compact ? 'max-h-80' : 'max-h-80'}
-        />
-      </div>
     </div>
   );
 }

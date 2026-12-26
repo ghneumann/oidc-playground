@@ -2,10 +2,12 @@ import type { ClientDTO, Experiment, Run, RunSummary, Server } from '@oidc-playg
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RUN_CONTEXT_TARGET } from '../inspector/step-inspector-utils.js';
+import { RunStepDialog } from './RunStepDialog.js';
 import { RunTimelinePanel } from './RunTimelinePanel.js';
 import {
   buildAdHocStepInput,
   buildPendingStepPatch,
+  createDefaultAdHocDraft,
   formatDurationMs,
   formatRelativeRunTime,
   formatRunStepProgress,
@@ -226,7 +228,7 @@ describe('run-utils', () => {
       hasPendingSteps: true,
       canStepNext: true,
       canContinue: true,
-      canCancel: true,
+      canCancel: false,
       canAppendStep: true,
     });
 
@@ -378,11 +380,11 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
       />,
     );
 
-    // Col 1: Run History + Run Again
+    // Col 1: Run History
     expect(html).toContain('History');
-    expect(html).toContain('Run Again');
+    expect(html).not.toContain('Run Again');
     // Col 2: Waiting callback banner + Run Context item
-    expect(html).toContain('Waiting for Loopback Callback');
+    expect(html).toContain('Waiting for Callback');
     expect(html).toContain('http://127.0.0.1:4900/authorize?client_id=demo-client');
     expect(html).toContain('Copy URL');
     expect(html).toContain('Open Browser');
@@ -412,8 +414,9 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
     expect(pausedHtml).toContain('template');
     expect(pausedHtml).toContain('ad-hoc');
     expect(pausedHtml).toContain('1.25s');
-    expect(pausedHtml).toContain('Run Next Step');
-    expect(pausedHtml).toContain('Continue Remaining');
+    expect(pausedHtml).toContain('Next Step');
+    expect(pausedHtml).toContain('Run All');
+    expect(pausedHtml).not.toContain('aria-label="Stop run"');
     expect(pausedHtml).toContain('Edit pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).toContain('Remove pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).not.toContain('Edit pending step Authorize (PKCE)');
@@ -446,8 +449,61 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
       />,
     );
     expect(completedHtml).toContain('Add Ad-Hoc Step');
+    expect(completedHtml).toContain('aria-haspopup="menu"');
     expect(completedHtml).toContain('Completed');
     expect(completedHtml).toContain('Latest Tokens');
     expect(completedHtml).toContain('Full Context');
+  });
+
+  it('renders RunStepDialog for both create (ad-hoc) and edit (pending) modes', () => {
+    const run = makeSampleRun({ status: 'paused' });
+    const draft = createDefaultAdHocDraft('token_refresh', SAMPLE_CLIENT.defaultScopes);
+
+    const createHtml = renderToStaticMarkup(
+      <RunStepDialog
+        open
+        mode="create"
+        runId={run.id}
+        type="token_refresh"
+        initialDraft={{
+          name: draft.name,
+          enabled: draft.enabled,
+          continueOnError: draft.continueOnError,
+          config: draft.config,
+        }}
+        client={SAMPLE_CLIENT}
+        priorSteps={getRunPriorSteps(run.steps)}
+        onSubmit={vi.fn(async () => {})}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(createHtml).toContain('Add Ad-Hoc Step · Token Refresh');
+    expect(createHtml).toContain('Append Step');
+    expect(createHtml).toContain('Continue on error');
+
+    const editHtml = renderToStaticMarkup(
+      <RunStepDialog
+        open
+        mode="edit"
+        runId={run.id}
+        type="token_exchange"
+        initialDraft={{
+          name: 'Token Exchange (Ad-hoc)',
+          enabled: true,
+          continueOnError: false,
+          config: {
+            code: { mode: 'from_context' },
+            codeVerifier: { mode: 'from_context' },
+            extraTokenParams: {},
+          },
+        }}
+        client={SAMPLE_CLIENT}
+        priorSteps={getRunPriorSteps(run.steps, 1)}
+        onSubmit={vi.fn(async () => {})}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(editHtml).toContain('Edit Step · Token Exchange');
+    expect(editHtml).toContain('Save Changes');
   });
 });

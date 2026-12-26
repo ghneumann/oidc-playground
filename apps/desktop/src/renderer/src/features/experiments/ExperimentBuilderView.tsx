@@ -1,17 +1,15 @@
-import {
-  type ClientDTO,
-  type ExecutionMode,
-  type Experiment,
-  type ExperimentStep,
-  STEP_TYPES,
-  type StepType,
+import type {
+  ClientDTO,
+  ExecutionMode,
+  Experiment,
+  ExperimentStep,
+  StepType,
 } from '@oidc-playground/shared';
 import {
   Check,
   ChevronsDownUp,
   ChevronsUpDown,
   CopyPlus,
-  Plus,
   RotateCcw,
   Save,
   Trash2,
@@ -19,8 +17,9 @@ import {
 import { type FormEvent, useId, useState } from 'react';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
+import { AddStepDropdown } from './AddStepDropdown.js';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
-import { STEP_TYPE_META, getPriorStepOptions } from './step-utils.js';
+import { getPriorStepOptions } from './step-utils.js';
 
 export interface ExperimentBuilderViewProps {
   client: ClientDTO;
@@ -248,41 +247,22 @@ export function ExperimentBuilderView({
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {STEP_TYPES.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onAddStep(type)}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900/90 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
-                >
-                  <Plus className="h-3 w-3 text-sky-400" aria-hidden="true" />
-                  <span>{STEP_TYPE_META[type].label}</span>
-                </button>
-              ))}
-            </div>
+            <AddStepDropdown disabled={busy} align="right" onAddStep={onAddStep} />
           </div>
 
           {steps.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 px-6 py-10 text-center">
               <p className="text-sm font-medium text-slate-200">No steps in this pipeline yet</p>
               <p className="mt-1 text-xs text-slate-400">
-                Add one or more OIDC steps below to compose your flow.
+                Add one or more OIDC steps to compose your flow.
               </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {STEP_TYPES.map((type) => (
-                  <button
-                    key={type}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onAddStep(type)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/50 hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
-                  >
-                    <Plus className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                    <span>{STEP_TYPE_META[type].label}</span>
-                  </button>
-                ))}
+              <div className="mt-4 flex justify-center">
+                <AddStepDropdown
+                  disabled={busy}
+                  align="center"
+                  label="Add First Step"
+                  onAddStep={onAddStep}
+                />
               </div>
             </div>
           ) : (

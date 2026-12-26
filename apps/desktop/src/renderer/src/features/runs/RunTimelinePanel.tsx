@@ -7,10 +7,8 @@ import type {
   RunStep,
   RunSummary,
   Server,
-  StepConfig,
 } from '@oidc-playground/shared';
 import {
-  Check,
   Clock,
   ExternalLink,
   FastForward,
@@ -18,24 +16,22 @@ import {
   Layers,
   Pencil,
   Play,
-  Plus,
   Radio,
   Square,
   StepForward,
   Trash2,
-  X,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { CopyButton } from '../../components/CopyButton.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { StatusBadge } from '../../components/StatusBadge.js';
 import { api, getErrorMessage } from '../../lib/api.js';
-import { StepConfigEditor } from '../experiments/StepConfigEditor.js';
 import { RunInspectorPanel } from '../inspector/RunInspectorPanel.js';
 import { RUN_CONTEXT_TARGET, type RunInspectionTarget } from '../inspector/step-inspector-utils.js';
 import { AdHocStepComposer } from './AdHocStepComposer.js';
+import { RunStepDialog, type RunStepDraftValues } from './RunStepDialog.js';
 import {
   buildPendingStepPatch,
   formatDurationMs,
@@ -62,12 +58,10 @@ export interface RunTimelinePanelProps {
   onRunAgain?: () => void;
 }
 
-interface PendingEditDraft {
-  runStepId: string;
-  name: string;
-  enabled: boolean;
-  continueOnError: boolean;
-  config: StepConfig;
+interface PendingEditTarget {
+  step: RunStep;
+  stepIndex: number;
+  initialDraft: RunStepDraftValues;
 }
 
 function getRunStatusDotClass(status: RunStatus): string {
@@ -108,18 +102,18 @@ export function RunTimelinePanel({
   const [busyAction, setBusyAction] = useState<
     'step_next' | 'continue' | 'cancel' | 'delete_run' | 'save_pending' | 'remove_pending' | null
   >(null);
-  const [editingDraft, setEditingDraft] = useState<PendingEditDraft | null>(null);
+  const [editingTarget, setEditingTarget] = useState<PendingEditTarget | null>(null);
   const [deleteTargetRun, setDeleteTargetRun] = useState<RunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setLiveRun(selectedRun);
-    setEditingDraft((prev) => {
+    setEditingTarget((prev) => {
       if (!prev || !selectedRun) {
         return null;
       }
       const stillPending = selectedRun.steps.some(
-        (step) => step.id === prev.runStepId && step.status === 'pending',
+        (step) => step.id === prev.step.id && step.status === 'pending',
       );
       return stillPending ? prev : null;
     });
@@ -278,39 +272,39 @@ export function RunTimelinePanel({
     await onRunsChanged();
   };
 
-  const startEditingPendingStep = (step: RunStep) => {
+  const startEditingPendingStep = (step: RunStep, stepIndex: number) => {
     if (step.status !== 'pending') {
       return;
     }
     setError(null);
-    setEditingDraft({
-      runStepId: step.id,
-      name: step.name,
-      enabled: step.enabled,
-      continueOnError: step.continueOnError,
-      config: structuredClone(step.configSnapshot),
+    setEditingTarget({
+      step,
+      stepIndex,
+      initialDraft: {
+        name: step.name,
+        enabled: step.enabled,
+        continueOnError: step.continueOnError,
+        config: structuredClone(step.configSnapshot),
+      },
     });
   };
 
-  const handleSavePendingEdit = async (event: FormEvent, step: RunStep) => {
-    event.preventDefault();
-    if (!effectiveRun || !editingDraft || editingDraft.runStepId !== step.id) {
+  const handleSavePendingEdit = async (values: RunStepDraftValues) => {
+    if (!effectiveRun || !editingTarget) {
       return;
     }
     setBusyAction('save_pending');
     setError(null);
     try {
-      const patch = buildPendingStepPatch(step.type, editingDraft);
+      const patch = buildPendingStepPatch(editingTarget.step.type, values);
       const updated = await api.updatePendingRunStep({
         runId: effectiveRun.id,
-        runStepId: step.id,
+        runStepId: editingTarget.step.id,
         patch,
       });
       setLiveRun(updated);
-      setEditingDraft(null);
+      setEditingTarget(null);
       await onRunsChanged();
-    } catch (err) {
-      setError(getErrorMessage(err));
     } finally {
       setBusyAction(null);
     }
@@ -331,8 +325,8 @@ export function RunTimelinePanel({
       if (selectedStepId === runStepId) {
         onSelectStep(null);
       }
-      if (editingDraft?.runStepId === runStepId) {
-        setEditingDraft(null);
+      if (editingTarget?.step.id === runStepId) {
+        setEditingTarget(null);
       }
       await onRunsChanged();
     } catch (err) {
@@ -367,18 +361,6 @@ export function RunTimelinePanel({
               History
             </h2>
           </div>
-
-          {onRunAgain ? (
-            <button
-              type="button"
-              disabled={launching}
-              onClick={onRunAgain}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:opacity-50"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              <span>Run Again</span>
-            </button>
-          ) : null}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -492,6 +474,65 @@ export function RunTimelinePanel({
           )}
         </header>
 
+        {/* Pinned Debugger Toolbar (hidden during waiting_callback & terminal states) */}
+        {effectiveRun &&
+        effectiveRun.status !== 'waiting_callback' &&
+        (capabilities.canStepNext || capabilities.canContinue || capabilities.canCancel) ? (
+          <div className="shrink-0 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
+            {effectiveRun.status === 'running' ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs text-sky-300">
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-sky-400"
+                    aria-hidden="true"
+                  />
+                  <span>Executing step…</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={busyAction === 'cancel'}
+                  onClick={() => void handleCancelRun()}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-45"
+                >
+                  <Square className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{busyAction === 'cancel' ? 'Stopping…' : 'Stop'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {capabilities.canStepNext ? (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleStepNext()}
+                    title="Execute only the next pending step"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
+                  >
+                    <StepForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{busyAction === 'step_next' ? 'Running…' : 'Next Step'}</span>
+                  </button>
+                ) : null}
+
+                {capabilities.canContinue ? (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleContinue()}
+                    title="Run all remaining pending steps"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
+                  >
+                    <FastForward
+                      className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span>{busyAction === 'continue' ? 'Running…' : 'Run All'}</span>
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           {error ? (
             <NoticeBanner tone="danger" title="Run execution error">
@@ -509,100 +550,61 @@ export function RunTimelinePanel({
             <>
               {/* Prominent waiting_callback Banner */}
               {effectiveRun.status === 'waiting_callback' ? (
-                <output className="block space-y-2.5 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-amber-100">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <Radio className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-                        <h3 className="text-xs font-semibold text-amber-200">
-                          Waiting for Loopback Callback
-                        </h3>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-amber-200/85">
-                        Finish login in browser to return to{' '}
-                        <code className="rounded bg-amber-950/60 px-1 py-0.2 font-mono text-[10px]">
-                          {client.redirectUri}
-                        </code>
-                      </p>
+                <output className="block space-y-2.5 rounded-lg border border-amber-500/45 bg-amber-500/10 p-3 text-amber-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Radio
+                        className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-400"
+                        aria-hidden="true"
+                      />
+                      <h3 className="truncate text-xs font-semibold text-amber-200">
+                        Waiting for Callback
+                      </h3>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={busyAction === 'cancel'}
+                      onClick={() => void handleCancelRun()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-50"
+                    >
+                      <Square className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span>{busyAction === 'cancel' ? 'Stopping…' : 'Cancel'}</span>
+                    </button>
                   </div>
 
-                  {waitingAuthorizeUrl ? (
-                    <div className="max-h-20 overflow-y-auto rounded border border-amber-500/30 bg-slate-950/90 p-2 font-mono text-[10px] leading-4 break-all text-amber-100">
-                      {waitingAuthorizeUrl}
-                    </div>
-                  ) : null}
+                  <p className="text-[11px] leading-relaxed text-amber-200/80">
+                    Finish login to return to{' '}
+                    <code className="rounded bg-amber-950/60 px-1 py-0.2 font-mono text-[10px]">
+                      {client.redirectUri}
+                    </code>
+                  </p>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {waitingAuthorizeUrl ? (
-                      <>
-                        <CopyButton text={waitingAuthorizeUrl} label="Copy URL" size="xs" />
+                  {waitingAuthorizeUrl ? (
+                    <>
+                      <div className="max-h-16 overflow-y-auto rounded border border-amber-500/30 bg-slate-950/90 p-2 font-mono text-[10px] leading-4 break-all text-amber-100/90">
+                        {waitingAuthorizeUrl}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => void handleOpenWaitingUrl(waitingAuthorizeUrl)}
-                          className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-2 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30 focus-visible:outline-2 focus-visible:outline-amber-400"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30 focus-visible:outline-2 focus-visible:outline-amber-400"
                         >
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span>Open Browser</span>
                         </button>
-                      </>
-                    ) : null}
-
-                    <button
-                      type="button"
-                      disabled={busyAction === 'cancel'}
-                      onClick={() => void handleCancelRun()}
-                      className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/20 px-2 py-1 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/30 disabled:opacity-50"
-                    >
-                      <Square className="h-3 w-3" aria-hidden="true" />
-                      <span>{busyAction === 'cancel' ? 'Cancelling…' : 'Cancel'}</span>
-                    </button>
-                  </div>
+                        <CopyButton
+                          text={waitingAuthorizeUrl}
+                          label="Copy URL"
+                          size="xs"
+                          className="w-full justify-center py-1.5 text-[11px]"
+                        />
+                      </div>
+                    </>
+                  ) : null}
                 </output>
-              ) : null}
-
-              {/* Live Run Controls */}
-              {capabilities.canStepNext || capabilities.canContinue || capabilities.canCancel ? (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                  {capabilities.canStepNext ? (
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleStepNext()}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
-                    >
-                      <StepForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{busyAction === 'step_next' ? 'Running…' : 'Run Next Step'}</span>
-                    </button>
-                  ) : null}
-
-                  {capabilities.canContinue ? (
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleContinue()}
-                      title="Continue executing all remaining steps"
-                      className="inline-flex items-center justify-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:opacity-45"
-                    >
-                      <FastForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>
-                        {busyAction === 'continue' ? 'Continuing…' : 'Continue Remaining'}
-                      </span>
-                    </button>
-                  ) : null}
-
-                  {capabilities.canCancel && effectiveRun.status !== 'waiting_callback' ? (
-                    <button
-                      type="button"
-                      disabled={busyAction === 'cancel'}
-                      onClick={() => void handleCancelRun()}
-                      className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-45"
-                    >
-                      <Square className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>{busyAction === 'cancel' ? 'Cancelling…' : 'Cancel'}</span>
-                    </button>
-                  ) : null}
-                </div>
               ) : null}
 
               {/* Lightweight Top Selectable Item: Run Context / Latest Tokens */}
@@ -664,7 +666,6 @@ export function RunTimelinePanel({
                     const isSelected = effectiveTarget === step.id;
                     const duration = formatDurationMs(step.startedAt, step.completedAt);
                     const isPending = step.status === 'pending';
-                    const isEditing = editingDraft?.runStepId === step.id;
                     const canMutatePending = isPending && !capabilities.isActivelyExecuting;
 
                     return (
@@ -680,6 +681,7 @@ export function RunTimelinePanel({
                           <button
                             type="button"
                             aria-pressed={isSelected}
+                            title={step.errorMessage ?? undefined}
                             onClick={() => onSelectStep(step.id)}
                             className="w-full text-left focus-visible:outline-2 focus-visible:outline-sky-400"
                           >
@@ -719,12 +721,6 @@ export function RunTimelinePanel({
                                 </span>
                               ) : null}
                             </div>
-
-                            {step.errorMessage ? (
-                              <p className="mt-1.5 line-clamp-2 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
-                                {step.errorMessage}
-                              </p>
-                            ) : null}
                           </button>
 
                           {canMutatePending ? (
@@ -733,13 +729,11 @@ export function RunTimelinePanel({
                                 type="button"
                                 disabled={busyAction !== null}
                                 aria-label={`Edit pending step ${step.name}`}
-                                onClick={() =>
-                                  isEditing ? setEditingDraft(null) : startEditingPendingStep(step)
-                                }
+                                onClick={() => startEditingPendingStep(step, index)}
                                 className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 disabled:opacity-50"
                               >
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
-                                <span>{isEditing ? 'Close' : 'Edit'}</span>
+                                <span>Edit</span>
                               </button>
                               <button
                                 type="button"
@@ -754,120 +748,26 @@ export function RunTimelinePanel({
                             </div>
                           ) : null}
                         </div>
-
-                        {isEditing && editingDraft ? (
-                          <form
-                            onSubmit={(e) => void handleSavePendingEdit(e, step)}
-                            className="space-y-3 border-t border-slate-800 bg-slate-950/85 p-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-sky-200">
-                                Edit Pending Step
-                              </span>
-                              <button
-                                type="button"
-                                aria-label="Close pending step editor"
-                                onClick={() => setEditingDraft(null)}
-                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
-
-                            <label className="block text-xs font-medium text-slate-300">
-                              Step Name
-                              <input
-                                type="text"
-                                required
-                                value={editingDraft.name}
-                                onChange={(e) =>
-                                  setEditingDraft((prev) =>
-                                    prev ? { ...prev, name: e.target.value } : prev,
-                                  )
-                                }
-                                className="mt-1 w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
-                              />
-                            </label>
-
-                            <div className="flex flex-wrap items-center gap-3">
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={editingDraft.enabled}
-                                  onChange={(e) =>
-                                    setEditingDraft((prev) =>
-                                      prev ? { ...prev, enabled: e.target.checked } : prev,
-                                    )
-                                  }
-                                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-sky-500"
-                                />
-                                <span>Enabled</span>
-                              </label>
-
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={editingDraft.continueOnError}
-                                  onChange={(e) =>
-                                    setEditingDraft((prev) =>
-                                      prev ? { ...prev, continueOnError: e.target.checked } : prev,
-                                    )
-                                  }
-                                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-amber-500"
-                                />
-                                <span>continueOnError</span>
-                              </label>
-                            </div>
-
-                            <StepConfigEditor
-                              type={step.type}
-                              config={editingDraft.config}
-                              client={client}
-                              priorSteps={getRunPriorSteps(effectiveRun.steps, index)}
-                              onChange={(nextConfig) =>
-                                setEditingDraft((prev) =>
-                                  prev ? { ...prev, config: nextConfig } : prev,
-                                )
-                              }
-                              disabled={busyAction === 'save_pending'}
-                              compact
-                            />
-
-                            <div className="flex items-center justify-end gap-1.5 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setEditingDraft(null)}
-                                className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="submit"
-                                disabled={busyAction === 'save_pending'}
-                                className="inline-flex items-center gap-1 rounded-md border border-sky-500 bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>{busyAction === 'save_pending' ? 'Saving…' : 'Save'}</span>
-                              </button>
-                            </div>
-                          </form>
-                        ) : null}
                       </li>
                     );
                   })}
                 </ol>
               )}
-
-              {/* Add Ad-Hoc Step composer available on ANY non-active Run */}
-              <AdHocStepComposer
-                run={effectiveRun}
-                client={client}
-                disabled={!capabilities.canAppendStep || busyAction !== null}
-                onAppendStep={handleAppendAdHocStep}
-              />
             </>
           )}
         </div>
+
+        {/* Sticky Footer: Add Ad-Hoc Step dropdown + dialog */}
+        {effectiveRun ? (
+          <div className="shrink-0 border-t border-slate-800 bg-slate-950/60 p-2.5">
+            <AdHocStepComposer
+              run={effectiveRun}
+              client={client}
+              disabled={!capabilities.canAppendStep || busyAction !== null}
+              onAppendStep={handleAppendAdHocStep}
+            />
+          </div>
+        ) : null}
       </section>
 
       {/* Column 3: Contextual Step Inspector (flex-1) */}
@@ -880,6 +780,22 @@ export function RunTimelinePanel({
           liveAuthorizeUrl={waitingAuthorizeUrl}
         />
       </div>
+
+      <RunStepDialog
+        open={effectiveRun !== null && editingTarget !== null}
+        mode="edit"
+        runId={effectiveRun?.id ?? ''}
+        type={editingTarget?.step.type ?? null}
+        initialDraft={editingTarget?.initialDraft ?? null}
+        client={client}
+        priorSteps={
+          effectiveRun && editingTarget
+            ? getRunPriorSteps(effectiveRun.steps, editingTarget.stepIndex)
+            : []
+        }
+        onSubmit={handleSavePendingEdit}
+        onCancel={() => setEditingTarget(null)}
+      />
 
       <ConfirmModal
         open={deleteTargetRun !== null}
