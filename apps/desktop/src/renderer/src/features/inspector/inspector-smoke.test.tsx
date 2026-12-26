@@ -12,6 +12,7 @@ import { HttpTraceViewer } from './HttpTraceViewer.js';
 import { JwtInspectionView } from './JwtInspectionView.js';
 import { JwtScratchpadView } from './JwtScratchpadView.js';
 import { RunInspectorPanel } from './RunInspectorPanel.js';
+import { UserinfoClaimsView } from './UserinfoClaimsView.js';
 import { applyExpectedClientIdChecks } from './jwt-client-checks.js';
 import { RUN_CONTEXT_TARGET, getContextualInspectorTabs } from './step-inspector-utils.js';
 import { resolveStepOwnTokens } from './token-utils.js';
@@ -333,7 +334,7 @@ describe('inspector UI smoke tests', () => {
     expect(userinfoHtml).toContain('Inputs &amp; Outputs');
     expect(userinfoHtml).toContain('Ada Lovelace');
     expect(userinfoHtml).toContain('ada@example.test');
-    expect(userinfoHtml).toContain('UserInfo JSON');
+    expect(userinfoHtml).toContain('aria-label="Copy sub"');
 
     // Run Context / Latest Tokens -> Latest Tokens + Full Context
     const contextHtml = renderToStaticMarkup(
@@ -505,6 +506,41 @@ describe('inspector UI smoke tests', () => {
     expect(emptyHtml).toContain('This step has not recorded any outbound HTTP requests yet.');
     expect(emptyHtml).not.toContain('All run traces');
     expect(emptyHtml).not.toContain('Selected step');
+  });
+
+  it('renders UserinfoClaimsView once without duplicating claims across JSON and Table modes', () => {
+    const stepWithCustomFirst: RunStep = {
+      ...USERINFO_STEP,
+      outputs: {
+        userinfo: {
+          custom_role: 'admin',
+          email: 'ada@example.test',
+          sub: 'user-42',
+          name: 'Ada Lovelace',
+        },
+      },
+    };
+
+    const tableHtml = renderToStaticMarkup(<UserinfoClaimsView step={stepWithCustomFirst} />);
+    expect(tableHtml).not.toContain('UserInfo JSON');
+    expect(tableHtml).toContain('4 claims');
+    expect(tableHtml).toContain('aria-label="Copy sub"');
+    expect(tableHtml).toContain('custom_role');
+    expect(tableHtml.indexOf('>Table<')).toBeLessThan(tableHtml.indexOf('>JSON<'));
+    // Each claim value appears once (no highlight cards or simultaneous JSON)
+    expect(tableHtml.match(/Ada Lovelace/g)).toHaveLength(1);
+    // Standard identity claims are sorted ahead of custom claims
+    expect(tableHtml.indexOf('>sub<')).toBeLessThan(tableHtml.indexOf('>name<'));
+    expect(tableHtml.indexOf('>name<')).toBeLessThan(tableHtml.indexOf('>email<'));
+    expect(tableHtml.indexOf('>email<')).toBeLessThan(tableHtml.indexOf('>custom_role<'));
+
+    const jsonHtml = renderToStaticMarkup(
+      <UserinfoClaimsView step={stepWithCustomFirst} defaultView="json" />,
+    );
+    expect(jsonHtml).toContain('UserInfo JSON');
+    expect(jsonHtml).toContain('Ada Lovelace');
+    expect(jsonHtml).not.toContain('aria-label="Copy sub"');
+    expect(jsonHtml.match(/Ada Lovelace/g)).toHaveLength(1);
   });
 
   it('renders JwtScratchpadView with server JWKS selector and verification inputs', () => {
