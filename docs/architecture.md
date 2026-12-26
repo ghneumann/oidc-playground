@@ -103,7 +103,7 @@ A `Run` is an immutable execution record (and live session) created from an `Exp
   - `clientId`: string
   - `serverId`: string
   - `executionMode`: `'auto' | 'step_by_step'`
-  - `status`: `'pending' | 'running' | 'waiting_callback' | 'paused' | 'completed' | 'failed' | 'cancelled'`
+  - `status`: `'pending' | 'running' | 'waiting_callback' | 'paused' | 'completed' | 'failed'`
   - `context`: `RunContext`
   - `steps`: `RunStep[]`
   - `traces`: `HttpTrace[]`
@@ -124,7 +124,7 @@ A `Run` is an immutable execution record (and live session) created from an `Exp
   - `enabled`: boolean
   - `continueOnError`: boolean
   - `configSnapshot`: deep copy of step config with **all** `fromStepId` references rewritten from `experimentStepId` → `runStepId` at snapshot time
-  - `status`: `'pending' | 'running' | 'waiting_callback' | 'succeeded' | 'failed' | 'skipped' | 'cancelled'`
+  - `status`: `'pending' | 'running' | 'waiting_callback' | 'succeeded' | 'failed' | 'skipped'`
   - `inputsResolved`: `Record<string, unknown>` | `null`
   - `outputs`: `StepOutput` | `null`
   - `errorMessage`: string | `null`
@@ -165,7 +165,7 @@ export interface StepHandler<TConfig> {
 1. **`authorize`** — Authorization Code + PKCE
    - Config: `scopes`, `pkceMode` (`'S256' | 'plain' | 'off'`), `codeVerifierOverride` (optional literal), `stateOverride` (optional literal), `nonceOverride` (optional literal), `prompt`, `acrValues`, `loginHint`, `audience`, `extraAuthParams`, `openMode` (`'system_browser' | 'copy_url'`).
    - Generates cryptographic `code_verifier` (43–128 URL-safe chars), `S256`/`plain` `code_challenge`, `state`, and `nonce` unless overridden.
-   - Starts `callback-server` for the client's `redirectUri`, emits `waiting_callback` (with `authorizeUrl` so the UI can show Copy URL / Open Browser / Cancel), captures callback query params (`code`, `state`, `error`, `error_description`, `iss`, custom params), and records `stateMatched`.
+   - Starts `callback-server` for the client's `redirectUri`, emits `waiting_callback` (with `authorizeUrl` so the UI can show Copy URL / Open Browser / Pause), captures callback query params (`code`, `state`, `error`, `error_description`, `iss`, custom params), and records `stateMatched`.
    - Even when `state` mismatches or `error` is returned, records outputs and details for inspection.
 
 2. **`token_exchange`** — Authorization Code Exchange
@@ -200,9 +200,10 @@ No storage migrations or runner state-machine changes are required.
 Both execution modes share a single state machine inside `apps/desktop/src/main/flow-runner.ts`:
 
 - **Auto (`auto`)**: Executes enabled `pending` steps sequentially (pausing naturally on `authorize` while waiting for loopback callback, then resuming automatically). Stops on step failure unless `continueOnError` is `true`.
-- **Step-by-Step (`step_by_step`)**: Creates the Run with all steps `pending`. Each `runs:stepNext` call executes only the next enabled `pending` step and returns to `paused`, letting the user inspect tokens and raw HTTP traces before continuing. Users may also click **Continue Remaining** (`runs:continue`) or **Cancel** (`runs:cancel`).
+- **Step-by-Step (`step_by_step`)**: Creates the Run with all steps `pending`. Each `runs:stepNext` call executes only the next enabled `pending` step and returns to `paused`, letting the user inspect tokens and raw HTTP traces before continuing. Users may also click **Continue Remaining** (`runs:continue`) or **Pause** (`runs:pause`).
+- **Pause-Only Lifecycle** (see [`docs/decisions/006-pause-only-run-lifecycle.md`](./decisions/006-pause-only-run-lifecycle.md)): Pausing during `waiting_callback` or `running` aborts in-flight HTTP requests / closes the loopback callback listener, reverts the unfinished step cleanly back to `pending` (clearing execution fields), and sets the Run status to `paused` so it can be edited, retried, or deleted.
 - **Ad-Hoc Run Steps**:
-  - Executed steps (`succeeded`, `failed`, `skipped`, `cancelled`) form an immutable audit trail.
+  - Executed steps (`succeeded`, `failed`, `skipped`) form an immutable audit trail.
   - Users can **append** new `pending` steps (`origin: 'ad_hoc'`, `experimentStepId: null`) to **any** Run — including `completed` or `failed` Runs, transitioning status back to `paused`.
   - Users can **edit** or **remove** any unexecuted `pending` step on a Run without modifying its parent Experiment.
   - Because `RunContext` and `steps` are persisted after every transition, `FlowRunner` re-hydrates any Run from disk on demand — ad-hoc follow-up steps work seamlessly even after restarting the app.
@@ -269,7 +270,7 @@ All renderer ↔ main communication passes through a strictly typed `IpcContract
 - **Servers**: `servers:list`, `servers:get`, `servers:create`, `servers:update`, `servers:delete`, `servers:discover`, `servers:fetchJwks`
 - **Clients**: `clients:list`, `clients:get`, `clients:create`, `clients:update`, `clients:delete`, `clients:revealSecret`
 - **Experiments**: `experiments:list`, `experiments:get`, `experiments:create`, `experiments:update`, `experiments:delete`, `experiments:duplicate`
-- **Runs**: `runs:list`, `runs:get`, `runs:start`, `runs:stepNext`, `runs:continue`, `runs:cancel`, `runs:delete`, `runs:appendStep`, `runs:updatePendingStep`, `runs:removePendingStep`
+- **Runs**: `runs:list`, `runs:get`, `runs:start`, `runs:stepNext`, `runs:continue`, `runs:pause`, `runs:delete`, `runs:appendStep`, `runs:updatePendingStep`, `runs:removePendingStep`
 - **Inspector**: `inspector:inspectJwt`
 - **Settings & Workspace**: `settings:getKeychainStatus`, `workspace:export`, `workspace:import`
 - **System**: `system:openExternal`, `system:copyToClipboard`
@@ -294,7 +295,7 @@ See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-a
    - **`Builder` mode (full-width)**: dedicated exclusively to pipeline authoring — ordered **collapsible Step Cards** showing a 1-line summary when collapsed and expanding on click to edit config, `ValueSource` (`from_context`/`literal`/`omit`), and negative-testing overrides; **`+ Add Step ▾`** dropdown (`AddStepDropdown`) with step icons and descriptions; clean Save/Discard dirty-state controls, Duplicate (`onExperimentCreated`), and Delete.
    - **`Runs` mode (3-column Master-Detail)**:
      - **Col 1 — Run History (~210px)**: compact past runs list (status badge, relative timestamp, step count, delete), with **`Start First Run`** in the empty state.
-     - **Col 2 — Step Execution Timeline (~300px)**: pinned debugger toolbar (**`Next Step`** / **`Run All`** when paused; **`Stop`** only while actively executing), compact live `waiting_callback` banner (with `Cancel`, `Open Browser`, and `Copy URL`), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration, edit/remove for unexecuted `pending` steps), and a sticky-footer **`+ Add Ad-Hoc Step ▾`** dropdown opening a shared modal **`RunStepDialog`** (also used when editing `pending` steps).
+     - **Col 2 — Step Execution Timeline (~300px)**: pinned debugger toolbar (**`Next Step`** / **`Run All`** when paused; **`Pause`** only while actively executing), compact live `waiting_callback` banner (with `Pause`, `Open Browser`, and `Copy URL`), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration, edit/remove for unexecuted `pending` steps), and a sticky-footer **`+ Add Ad-Hoc Step ▾`** dropdown opening a shared modal **`RunStepDialog`** (also used when editing `pending` steps).
      - **Col 3 — Selected Step Inspector (flex-1)**: step-level error banner positioned above the contextual tab bar (failed HTTP steps with no emitted tokens/claims default to **HTTP**), with tabs matched strictly to the clicked step:
        - `token_exchange` / `token_refresh`: **Tokens** (`ID` / `Access` / `Refresh`; Decoded Header & Payload prioritized above a collapsed-by-default OIDC claim validation checklist, plus live expiry countdown), **HTTP** (raw trace + Copy as cURL with default secret redaction), **Inputs & Outputs**
        - `authorize`: **Callback & Params** (`state` match, received `code`/query params, PKCE/state/nonce, Authorize URL), **Inputs & Outputs**
