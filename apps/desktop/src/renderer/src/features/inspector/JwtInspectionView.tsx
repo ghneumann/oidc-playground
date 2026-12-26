@@ -232,15 +232,6 @@ export function JwtInspectionView({
             ? 'All passed'
             : 'Skipped';
 
-    const containerClass =
-      failCount > 0
-        ? 'border-rose-500/35 bg-rose-500/5'
-        : warnCount > 0
-          ? 'border-amber-500/35 bg-amber-500/5'
-          : passCount > 0
-            ? 'border-emerald-500/30 bg-emerald-500/5'
-            : 'border-slate-800 bg-slate-900/50';
-
     return {
       passCount,
       warnCount,
@@ -249,7 +240,6 @@ export function JwtInspectionView({
       total: result.checks.length,
       overallTone,
       overallLabel,
-      containerClass,
       issueChecks,
     };
   }, [result.checks]);
@@ -374,14 +364,14 @@ export function JwtInspectionView({
 
       <section
         aria-label="OIDC claim validation checklist"
-        className={`overflow-hidden rounded-lg border transition ${validationSummary.containerClass}`}
+        className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60"
       >
         <button
           type="button"
           onClick={() => setValidationExpanded((prev) => !prev)}
           aria-expanded={validationExpanded}
           aria-controls={validationPanelId}
-          className="flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition hover:bg-slate-900/40 focus-visible:outline-2 focus-visible:outline-sky-400"
+          className="flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition hover:bg-slate-800/50 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -431,7 +421,7 @@ export function JwtInspectionView({
         </button>
 
         {validationExpanded ? (
-          <div id={validationPanelId} className="border-t border-slate-800/80 p-3">
+          <div id={validationPanelId} className="border-t border-slate-800 bg-slate-950/40 p-3">
             <ul className="space-y-1.5">
               {result.checks.map((check) => (
                 <ClaimCheckRow key={check.claim} check={check} />
