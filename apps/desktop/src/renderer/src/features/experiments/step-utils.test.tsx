@@ -1,6 +1,7 @@
 import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { AddStepDropdown } from './AddStepDropdown.js';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
 import { ExperimentHeader } from './ExperimentHeader.js';
 import { ExperimentWorkspacePanel } from './ExperimentWorkspacePanel.js';
@@ -467,6 +468,7 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(builderHtml).toContain('Builder');
     expect(builderHtml).toContain('Runs');
     expect(builderHtml).toContain('Step Pipeline');
+    expect(builderHtml).toContain('Add Step');
     expect(builderHtml).toContain('PKCE S256 · openid profile email offline_access');
     expect(builderHtml).toContain('code: from context · verifier: from context');
     expect(builderHtml).toContain('GET · token: from context');
@@ -501,5 +503,21 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(runsHtml).toContain('Step Inspector');
     expect(runsHtml).toContain('Start First Run');
     expect(runsHtml).not.toContain('Run Again');
+  });
+
+  it('renders AddStepDropdown closed by default and lists step options with descriptions when open', () => {
+    const closedHtml = renderToStaticMarkup(<AddStepDropdown onAddStep={vi.fn()} />);
+    expect(closedHtml).toContain('Add Step');
+    expect(closedHtml).toContain('aria-expanded="false"');
+    expect(closedHtml).not.toContain('Add OIDC Step');
+
+    const openHtml = renderToStaticMarkup(<AddStepDropdown defaultOpen onAddStep={vi.fn()} />);
+    expect(openHtml).toContain('aria-expanded="true"');
+    expect(openHtml).toContain('Add OIDC Step');
+    expect(openHtml).toContain('Authorize');
+    expect(openHtml).toContain('Token Exchange');
+    expect(openHtml).toContain('UserInfo');
+    expect(openHtml).toContain('Token Refresh');
+    expect(openHtml).toContain('Exchange authorization code for ID, access, and refresh tokens.');
   });
 });
