@@ -22,7 +22,7 @@ export interface StepExecutionContext<TConfig> {
 }
 
 export interface StepExecutionResult {
-  status: 'succeeded' | 'failed' | 'cancelled';
+  status: 'succeeded' | 'failed' | 'aborted';
   inputsResolved: Record<string, unknown>;
   outputs: StepOutput;
   traces: HttpTrace[];

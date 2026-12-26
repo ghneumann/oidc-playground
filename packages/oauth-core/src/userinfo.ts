@@ -17,7 +17,7 @@ export interface UserinfoRequestInput {
 }
 
 export interface UserinfoRequestOutcome {
-  status: 'succeeded' | 'failed' | 'cancelled';
+  status: 'succeeded' | 'failed' | 'aborted';
   inputsResolved: Record<string, unknown>;
   outputs: StepOutput;
   trace: RawHttpTrace | null;
@@ -175,7 +175,7 @@ export async function fetchUserinfo(input: UserinfoRequestInput): Promise<Userin
   } catch (err) {
     if (err instanceof HttpRequestError) {
       return {
-        status: err.code === 'ABORTED' ? 'cancelled' : 'failed',
+        status: err.code === 'ABORTED' ? 'aborted' : 'failed',
         inputsResolved,
         outputs: {},
         trace: err.trace,

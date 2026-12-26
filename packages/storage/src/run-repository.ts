@@ -40,12 +40,7 @@ import {
 import { StorageConstraintError, StorageNotFoundError, StorageValidationError } from './errors.js';
 import type { WorkspacePaths } from './paths.js';
 
-const TERMINAL_STEP_STATUSES = new Set<RunStepStatus>([
-  'succeeded',
-  'failed',
-  'skipped',
-  'cancelled',
-]);
+const TERMINAL_STEP_STATUSES = new Set<RunStepStatus>(['succeeded', 'failed', 'skipped']);
 
 export interface RunStepExecutionPatch {
   status?: RunStepStatus;
@@ -421,8 +416,7 @@ export class FileRunRepository implements WorkspaceRunRepository {
         completedAt: null,
       });
 
-      const shouldResumeToPaused =
-        run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled';
+      const shouldResumeToPaused = run.status === 'completed' || run.status === 'failed';
 
       return this.writeRunAndIndex(
         runSchema.parse({

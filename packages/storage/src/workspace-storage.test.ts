@@ -364,6 +364,28 @@ describe('WorkspaceStorage repositories, runs/index.json, ad-hoc steps, and casc
     const summaries = await storage.runs.list();
     expect(summaries[0]?.stepCount).toBe(2);
     expect(summaries[0]?.status).toBe('paused');
+
+    // Clean-cut ADR 006: 'cancelled' is rejected and active steps can revert cleanly to 'pending'
+    await expect(storage.runs.updateRunStatus(run.id, 'cancelled' as never)).rejects.toBeInstanceOf(
+      StorageValidationError,
+    );
+
+    const pendingStepId = run.steps[1]?.id ?? '';
+    await storage.runs.updateStepExecution(run.id, pendingStepId, {
+      status: 'running',
+      startedAt: '2026-12-25T12:01:00.000Z',
+    });
+    const reverted = await storage.runs.updateStepExecution(run.id, pendingStepId, {
+      status: 'pending',
+      startedAt: null,
+      completedAt: null,
+      inputsResolved: null,
+      outputs: null,
+      errorMessage: null,
+      traceIds: [],
+    });
+    expect(reverted.steps[1]?.status).toBe('pending');
+    expect(reverted.steps[1]?.startedAt).toBeNull();
   });
 
   it('executes cascade deletes across Server -> Clients -> Experiments -> Runs + vault secret cleanup without affecting sibling servers', async () => {

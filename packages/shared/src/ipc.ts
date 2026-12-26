@@ -53,7 +53,7 @@ export const IPC_INVOKE_CHANNELS = [
   'runs:start',
   'runs:stepNext',
   'runs:continue',
-  'runs:cancel',
+  'runs:pause',
   'runs:delete',
   'runs:appendStep',
   'runs:updatePendingStep',
@@ -109,7 +109,7 @@ export interface IpcInvokeMap {
   'runs:start': { request: RunStartInput; response: Run };
   'runs:stepNext': { request: { runId: string }; response: Run };
   'runs:continue': { request: { runId: string }; response: Run };
-  'runs:cancel': { request: { runId: string }; response: Run };
+  'runs:pause': { request: { runId: string }; response: Run };
   'runs:delete': { request: { id: string }; response: undefined };
   'runs:appendStep': { request: RunAppendStepInput; response: Run };
   'runs:updatePendingStep': { request: RunUpdatePendingStepInput; response: Run };

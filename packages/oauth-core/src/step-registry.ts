@@ -110,11 +110,11 @@ export const authorizeStepHandler: StepHandler<AuthorizeStepConfig> = {
 
     if (ctx.signal.aborted) {
       return {
-        status: 'cancelled',
+        status: 'aborted',
         inputsResolved,
         outputs: preCallbackOutputs,
         traces: [],
-        errorMessage: 'Authorization step was cancelled before waiting for callback',
+        errorMessage: 'Authorization step was aborted before waiting for callback',
       };
     }
 
@@ -146,11 +146,11 @@ export const authorizeStepHandler: StepHandler<AuthorizeStepConfig> = {
     } catch (err) {
       if (ctx.signal.aborted || isAbortError(err)) {
         return {
-          status: 'cancelled',
+          status: 'aborted',
           inputsResolved,
           outputs: preCallbackOutputs,
           traces: [],
-          errorMessage: 'Authorization step cancelled',
+          errorMessage: 'Authorization step aborted',
         };
       }
       return {
