@@ -43,7 +43,7 @@ describe('renderer api client', () => {
     await api.startRun({ experimentId: id, executionMode: 'auto' });
     await api.stepNextRun(id);
     await api.continueRun(id);
-    await api.cancelRun(id);
+    await api.pauseRun(id);
     await api.deleteRun(id);
     await api.appendRunStep({
       runId: id,

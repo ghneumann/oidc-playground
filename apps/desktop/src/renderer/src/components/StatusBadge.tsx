@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   CheckCircle2,
   CircleDashed,
   Clock,
@@ -27,7 +26,6 @@ export type KnownBadgeVariant =
   | 'completed'
   | 'succeeded'
   | 'failed'
-  | 'cancelled'
   | 'skipped';
 
 export interface StatusBadgeProps {
@@ -114,11 +112,6 @@ const VARIANT_CONFIG: Record<
     tone: 'danger',
     label: 'Failed',
     icon: <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />,
-  },
-  cancelled: {
-    tone: 'neutral',
-    label: 'Cancelled',
-    icon: <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />,
   },
   skipped: {
     tone: 'neutral',

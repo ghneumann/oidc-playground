@@ -110,7 +110,7 @@ function bootstrap(): void {
 
   app.on('before-quit', () => {
     unregisterIpc();
-    void flowRunner.cancelAll();
+    void flowRunner.shutdown();
   });
 }
 
