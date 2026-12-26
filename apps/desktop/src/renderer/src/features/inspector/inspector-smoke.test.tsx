@@ -404,14 +404,44 @@ describe('inspector UI smoke tests', () => {
     expect(jwtHtml).toContain('RS256');
     expect(jwtHtml).toContain('key-1');
     expect(jwtHtml).toContain('Expires in 4m 12s');
-    expect(jwtHtml).toContain('OIDC Claim Validation Checklist');
-    expect(jwtHtml).toContain('PASS');
-    expect(jwtHtml).toContain('WARN');
-    expect(jwtHtml).toContain('FAIL');
-    expect(jwtHtml).toContain('SKIPPED');
     expect(jwtHtml).toContain('Decoded Header');
     expect(jwtHtml).toContain('Decoded Payload');
+    expect(jwtHtml).toContain('OIDC Claim Validation Checklist');
+    expect(jwtHtml).toContain('1 failed');
+    expect(jwtHtml).toContain('4 pass');
+    expect(jwtHtml).toContain('1 warn');
+    expect(jwtHtml).toContain('1 fail');
+    expect(jwtHtml).toContain('2 skipped');
+    expect(jwtHtml).toContain('at_hash (fail)');
+    expect(jwtHtml).toContain('nonce (warn)');
     expect(jwtHtml).toContain('Show raw token');
+
+    // Decoded Header & Payload precede the validation checklist, which is collapsed by default
+    expect(jwtHtml.indexOf('Decoded Header')).toBeLessThan(
+      jwtHtml.indexOf('OIDC Claim Validation Checklist'),
+    );
+    expect(jwtHtml.indexOf('Decoded Payload')).toBeLessThan(
+      jwtHtml.indexOf('OIDC Claim Validation Checklist'),
+    );
+    expect(jwtHtml).toContain('aria-expanded="false"');
+    expect(jwtHtml).not.toContain('Signature verified against JWKS');
+
+    // When expanded, individual claim checks are rendered
+    const expandedJwtHtml = renderToStaticMarkup(
+      <JwtInspectionView
+        result={SAMPLE_JWT_RESULT}
+        sourceLabel="Token Exchange"
+        initialNowMs={(EXP_EPOCH - 252) * 1000}
+        defaultValidationExpanded
+      />,
+    );
+    expect(expandedJwtHtml).toContain('aria-expanded="true"');
+    expect(expandedJwtHtml).toContain('PASS');
+    expect(expandedJwtHtml).toContain('WARN');
+    expect(expandedJwtHtml).toContain('FAIL');
+    expect(expandedJwtHtml).toContain('SKIPPED');
+    expect(expandedJwtHtml).toContain('Signature verified against JWKS');
+    expect(expandedJwtHtml).toContain('at_hash mismatch');
 
     const opaqueHtml = renderToStaticMarkup(
       <JwtInspectionView
