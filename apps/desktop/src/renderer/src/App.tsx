@@ -373,12 +373,23 @@ export function App() {
     setActiveView(selectedClientId ? 'client' : 'server');
   };
 
+  const experimentCountsByClientId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const exp of experiments) {
+      counts[exp.clientId] = (counts[exp.clientId] ?? 0) + 1;
+    }
+    return counts;
+  }, [experiments]);
+
   const isExperimentViewActive =
     !loadingWorkspace &&
     activeView === 'experiment' &&
     selectedServer !== null &&
     selectedClient !== null &&
     selectedExperiment !== null;
+
+  const isServerViewActive =
+    !loadingWorkspace && activeView === 'server' && (isCreatingServer || selectedServer !== null);
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[#090d16] text-slate-100">
@@ -434,6 +445,42 @@ export function App() {
             onExperimentDeleted={handleExperimentDeleted}
           />
         </main>
+      ) : isServerViewActive ? (
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {workspaceError ? (
+            <div className="shrink-0 px-5 pt-4">
+              <NoticeBanner tone="danger" title="Workspace error">
+                {workspaceError}
+              </NoticeBanner>
+            </div>
+          ) : null}
+
+          {isCreatingServer ? (
+            <ServerEditor
+              key="new-server"
+              server={null}
+              onCreated={handleServerCreated}
+              onUpdated={handleServerUpdated}
+              onDeleted={handleServerDeleted}
+              onCancelCreate={() => {
+                setIsCreatingServer(false);
+                setSelectedServerId(servers[0]?.id ?? null);
+              }}
+            />
+          ) : selectedServer ? (
+            <ServerEditor
+              key={selectedServer.id}
+              server={selectedServer}
+              clients={clients.filter((c) => c.serverId === selectedServer.id)}
+              experimentCountsByClientId={experimentCountsByClientId}
+              onCreated={handleServerCreated}
+              onUpdated={handleServerUpdated}
+              onDeleted={handleServerDeleted}
+              onSelectClient={(clientId) => handleSelectClient(selectedServer.id, clientId)}
+              onStartCreateClient={() => handleStartCreateClient(selectedServer.id)}
+            />
+          ) : null}
+        </main>
       ) : (
         <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
           {workspaceError ? (
@@ -457,27 +504,6 @@ export function App() {
             />
           ) : activeView === 'jwt_scratchpad' ? (
             <JwtScratchpadView servers={servers} />
-          ) : activeView === 'server' && isCreatingServer ? (
-            <ServerEditor
-              key="new-server"
-              server={null}
-              onCreated={handleServerCreated}
-              onUpdated={handleServerUpdated}
-              onDeleted={handleServerDeleted}
-              onCancelCreate={() => {
-                setIsCreatingServer(false);
-                setSelectedServerId(servers[0]?.id ?? null);
-              }}
-            />
-          ) : activeView === 'server' && selectedServer ? (
-            <ServerEditor
-              key={selectedServer.id}
-              server={selectedServer}
-              clientCount={clients.filter((c) => c.serverId === selectedServer.id).length}
-              onCreated={handleServerCreated}
-              onUpdated={handleServerUpdated}
-              onDeleted={handleServerDeleted}
-            />
           ) : activeView === 'client' && creatingClientForServerId && clientCreatingServer ? (
             <ClientEditor
               key={`new-client-${clientCreatingServer.id}`}

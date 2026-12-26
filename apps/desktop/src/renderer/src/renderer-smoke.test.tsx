@@ -177,22 +177,45 @@ describe('renderer UI smoke rendering', () => {
     expect(collapsedHtml).not.toContain('Filter workspace');
   });
 
-  it('renders ServerEditor endpoints table and discovery controls', () => {
-    const html = renderToStaticMarkup(
+  it('renders ServerEditor summary and edit modes cleanly', () => {
+    const summaryHtml = renderToStaticMarkup(
       <ServerEditor
         server={SAMPLE_SERVER}
-        clientCount={1}
+        clients={[SAMPLE_CLIENT]}
+        experimentCountsByClientId={{ [SAMPLE_CLIENT.id]: 2 }}
+        onCreated={vi.fn()}
+        onUpdated={vi.fn()}
+        onDeleted={vi.fn()}
+        onSelectClient={vi.fn()}
+        onStartCreateClient={vi.fn()}
+      />,
+    );
+    expect(summaryHtml).toContain('Fetch Discovery');
+    expect(summaryHtml).toContain('Fetch JWKS');
+    expect(summaryHtml).toContain('Edit');
+    expect(summaryHtml).toContain('Server actions');
+    expect(summaryHtml).toContain('Confidential Client');
+    expect(summaryHtml).toContain('2 experiments');
+    expect(summaryHtml).toContain('authorization_endpoint');
+    expect(summaryHtml).toContain('Discovered');
+    expect(summaryHtml).toContain('Overridden');
+    expect(summaryHtml).toContain('Missing');
+    expect(summaryHtml).not.toContain('Save Changes');
+
+    const editHtml = renderToStaticMarkup(
+      <ServerEditor
+        server={SAMPLE_SERVER}
+        initialMode="edit"
         onCreated={vi.fn()}
         onUpdated={vi.fn()}
         onDeleted={vi.fn()}
       />,
     );
-    expect(html).toContain('Fetch Discovery');
-    expect(html).toContain('Fetch JWKS');
-    expect(html).toContain('authorization_endpoint');
-    expect(html).toContain('Discovered');
-    expect(html).toContain('Overridden');
-    expect(html).toContain('Missing');
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save Changes');
+    expect(editHtml).toContain('Endpoint Overrides');
+    expect(editHtml).not.toContain('Fetch Discovery');
   });
 
   it('renders ClientEditor with Reveal Secret control and secret isolation', () => {
