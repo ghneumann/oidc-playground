@@ -443,6 +443,8 @@ export function App() {
             runs={runs}
             selectedRun={selectedRun}
             selectedStepId={selectedStepId}
+            onSelectServer={() => handleSelectServer(selectedServer.id)}
+            onSelectClient={() => handleSelectClient(selectedServer.id, selectedClient.id)}
             onSelectRun={handleSelectRun}
             onSelectStep={setSelectedStepId}
             onRunsChanged={() => loadRunsForExperiment(selectedExperiment.id)}

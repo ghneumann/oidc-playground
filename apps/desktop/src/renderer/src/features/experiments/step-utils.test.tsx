@@ -350,33 +350,58 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(shouldDismissBackdropClick(true, false, false)).toBe(false);
   });
 
-  it('renders ExperimentHeader with segmented Builder | Runs (N) switch and Run split menu', () => {
-    const html = renderToStaticMarkup(
+  it('renders ExperimentHeader in summary and edit modes cleanly', () => {
+    const summaryHtml = renderToStaticMarkup(
       <ExperimentHeader
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
         experimentName="Full OIDC Flow"
         defaultExecutionMode="auto"
-        mode="builder"
-        runCount={3}
-        isDirty={true}
+        mode="summary"
         defaultMenuOpen={true}
-        onModeChange={vi.fn()}
+        onEnterEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onSaveAndRun={vi.fn()}
         onLaunchRun={vi.fn()}
+        onDuplicateExperiment={vi.fn()}
+        onRequestDeleteExperiment={vi.fn()}
       />,
     );
 
-    expect(html).toContain('Local Mock IdP');
-    expect(html).toContain('Demo Client');
-    expect(html).toContain('Full OIDC Flow');
-    expect(html).toContain('Unsaved');
-    expect(html).toContain('Builder');
-    expect(html).toContain('Runs');
-    expect(html).toContain('>3<');
-    expect(html).toContain('More run options');
-    expect(html).toContain('Run All (Browser)');
-    expect(html).toContain('Run &amp; Copy URL (Incognito)');
-    expect(html).toContain('Run Step-by-Step');
+    expect(summaryHtml).toContain('Local Mock IdP');
+    expect(summaryHtml).toContain('Demo Client');
+    expect(summaryHtml).toContain('Full OIDC Flow');
+    expect(summaryHtml).toContain('Edit');
+    expect(summaryHtml).toContain('Experiment actions');
+    expect(summaryHtml).toContain('More run options');
+    expect(summaryHtml).toContain('Run All (Browser)');
+    expect(summaryHtml).toContain('Run &amp; Copy URL (Incognito)');
+    expect(summaryHtml).toContain('Run Step-by-Step');
+    expect(summaryHtml).not.toContain('Save &amp; Run');
+
+    const editHtml = renderToStaticMarkup(
+      <ExperimentHeader
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        experimentName="Full OIDC Flow"
+        defaultExecutionMode="auto"
+        mode="edit"
+        isDirty={true}
+        onEnterEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onSaveAndRun={vi.fn()}
+        onLaunchRun={vi.fn()}
+        onDuplicateExperiment={vi.fn()}
+        onRequestDeleteExperiment={vi.fn()}
+      />,
+    );
+
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Unsaved');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save');
+    expect(editHtml).toContain('Save &amp; Run');
+    expect(editHtml).not.toContain('Experiment actions');
   });
 
   it('renders CollapsibleStepCard concisely when collapsed and with StepConfigEditor when expanded', () => {
@@ -428,7 +453,7 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(expandedHtml).toContain('PKCE Code Verifier (code_verifier)');
   });
 
-  it('renders ExperimentWorkspacePanel in calm Builder mode without Starter Templates or Run Inspector', () => {
+  it('renders ExperimentWorkspacePanel in Runs summary mode by default and Edit mode on demand', () => {
     const steps = applyStarterTemplate('full_oidc_refresh', {
       defaultScopes: SAMPLE_CLIENT.defaultScopes,
       generateId: makeSeqIdGenerator(),
@@ -446,7 +471,7 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
       updatedAt: NOW,
     };
 
-    const builderHtml = renderToStaticMarkup(
+    const summaryHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
@@ -454,7 +479,6 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
         runs={[]}
         selectedRun={null}
         selectedStepId={null}
-        initialMode="builder"
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
@@ -464,45 +488,48 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
       />,
     );
 
-    expect(builderHtml).toContain('Full OIDC Flow');
-    expect(builderHtml).toContain('Builder');
-    expect(builderHtml).toContain('Runs');
-    expect(builderHtml).toContain('Step Pipeline');
-    expect(builderHtml).toContain('Add Step');
-    expect(builderHtml).toContain('PKCE S256 · openid profile email offline_access');
-    expect(builderHtml).toContain('code: from context · verifier: from context');
-    expect(builderHtml).toContain('GET · token: from context');
-    expect(builderHtml).toContain('refresh_token: from context');
-    expect(builderHtml).toContain('Duplicate');
-    expect(builderHtml).toContain('Delete');
+    expect(summaryHtml).toContain('Full OIDC Flow');
+    expect(summaryHtml).toContain('History');
+    expect(summaryHtml).toContain('Step Timeline');
+    expect(summaryHtml).toContain('Step Inspector');
+    expect(summaryHtml).toContain('Start First Run');
+    expect(summaryHtml).toContain('Edit Pipeline');
+    expect(summaryHtml).toContain('Experiment actions');
+    expect(summaryHtml).not.toContain('Run Again');
+    expect(summaryHtml).not.toContain('Save Changes');
+
+    const editHtml = renderToStaticMarkup(
+      <ExperimentWorkspacePanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        experiment={experiment}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        initialMode="edit"
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
+        onExperimentChanged={vi.fn()}
+        onExperimentDeleted={vi.fn()}
+      />,
+    );
+
+    expect(editHtml).toContain('Full OIDC Flow');
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save &amp; Run');
+    expect(editHtml).toContain('Step Pipeline');
+    expect(editHtml).toContain('Add Step');
+    expect(editHtml).toContain('PKCE S256 · openid profile email offline_access');
+    expect(editHtml).toContain('code: from context · verifier: from context');
+    expect(editHtml).toContain('GET · token: from context');
+    expect(editHtml).toContain('refresh_token: from context');
     // Starter Templates and Wave 3 placeholders are completely removed from Builder
-    expect(builderHtml).not.toContain('Starter Templates');
-    expect(builderHtml).not.toContain('data-slot');
-    expect(builderHtml).not.toContain('Run Context / Latest Tokens');
-
-    const runsHtml = renderToStaticMarkup(
-      <ExperimentWorkspacePanel
-        server={SAMPLE_SERVER}
-        client={SAMPLE_CLIENT}
-        experiment={experiment}
-        runs={[]}
-        selectedRun={null}
-        selectedStepId={null}
-        initialMode="runs"
-        onSelectRun={vi.fn()}
-        onSelectStep={vi.fn()}
-        onRunsChanged={vi.fn()}
-        onExperimentCreated={vi.fn()}
-        onExperimentChanged={vi.fn()}
-        onExperimentDeleted={vi.fn()}
-      />,
-    );
-
-    expect(runsHtml).toContain('History');
-    expect(runsHtml).toContain('Step Timeline');
-    expect(runsHtml).toContain('Step Inspector');
-    expect(runsHtml).toContain('Start First Run');
-    expect(runsHtml).not.toContain('Run Again');
+    expect(editHtml).not.toContain('Starter Templates');
+    expect(editHtml).not.toContain('data-slot');
+    expect(editHtml).not.toContain('Run Context / Latest Tokens');
   });
 
   it('renders AddStepDropdown closed by default and lists step options with descriptions when open', () => {

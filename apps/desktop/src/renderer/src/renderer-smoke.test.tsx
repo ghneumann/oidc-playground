@@ -287,7 +287,7 @@ describe('renderer UI smoke rendering', () => {
     expect(modalHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
     expect(modalHtml).toContain('Blank Experiment');
 
-    const expBuilderHtml = renderToStaticMarkup(
+    const expSummaryHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
@@ -295,7 +295,6 @@ describe('renderer UI smoke rendering', () => {
         runs={[]}
         selectedRun={null}
         selectedStepId={null}
-        initialMode="builder"
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
@@ -304,11 +303,12 @@ describe('renderer UI smoke rendering', () => {
         onExperimentDeleted={vi.fn()}
       />,
     );
-    expect(expBuilderHtml).toContain('Auth Code + PKCE');
-    expect(expBuilderHtml).toContain('Builder');
-    expect(expBuilderHtml).toContain('Runs');
-    expect(expBuilderHtml).not.toContain('data-slot');
-    expect(expBuilderHtml).not.toContain('Starter Templates');
+    expect(expSummaryHtml).toContain('Auth Code + PKCE');
+    expect(expSummaryHtml).toContain('Edit');
+    expect(expSummaryHtml).toContain('Experiment actions');
+    expect(expSummaryHtml).toContain('Start First Run');
+    expect(expSummaryHtml).not.toContain('data-slot');
+    expect(expSummaryHtml).not.toContain('Starter Templates');
 
     const runsHtml = renderToStaticMarkup(
       <RunTimelinePanel

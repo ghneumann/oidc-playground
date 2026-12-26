@@ -9,7 +9,8 @@ import type {
   Server,
   StepType,
 } from '@oidc-playground/shared';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { api, getErrorMessage } from '../../lib/api.js';
 import type { RunInspectionTarget } from '../inspector/step-inspector-utils.js';
@@ -39,6 +40,8 @@ export interface ExperimentWorkspacePanelProps {
   selectedRun: Run | null;
   selectedStepId: RunInspectionTarget;
   initialMode?: ExperimentViewMode;
+  onSelectServer?: () => void;
+  onSelectClient?: () => void;
   onSelectRun: (runId: string | null, liveRun?: Run) => void;
   onSelectStep: (stepId: RunInspectionTarget) => void;
   onRunsChanged: () => void | Promise<void>;
@@ -54,7 +57,9 @@ export function ExperimentWorkspacePanel({
   runs,
   selectedRun,
   selectedStepId,
-  initialMode = 'builder',
+  initialMode = 'summary',
+  onSelectServer,
+  onSelectClient,
   onSelectRun,
   onSelectStep,
   onRunsChanged,
@@ -74,10 +79,12 @@ export function ExperimentWorkspacePanel({
   const [saving, setSaving] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [launchingMode, setLaunchingMode] = useState<RunLaunchKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const formId = useId();
   const startingExperimentIdRef = useRef<string | null>(null);
   const preLaunchRunIdRef = useRef<string | null>(null);
   const autoSelectedRunIdRef = useRef<string | null>(null);
@@ -163,6 +170,25 @@ export function ExperimentWorkspacePanel({
     return updated;
   };
 
+  const resetDraftFromExperiment = () => {
+    setName(experiment.name);
+    setDescription(experiment.description);
+    setDefaultExecutionMode(experiment.defaultExecutionMode);
+    setSteps(structuredClone(experiment.steps));
+    setError(null);
+    setNotice(null);
+  };
+
+  const handleEnterEdit = () => {
+    resetDraftFromExperiment();
+    setMode('edit');
+  };
+
+  const handleCancelEdit = () => {
+    resetDraftFromExperiment();
+    setMode('summary');
+  };
+
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -170,21 +196,12 @@ export function ExperimentWorkspacePanel({
     setNotice(null);
     try {
       await persistExperimentDraft();
-      setNotice('Experiment saved.');
+      setMode('summary');
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleDiscardChanges = () => {
-    setName(experiment.name);
-    setDescription(experiment.description);
-    setDefaultExecutionMode(experiment.defaultExecutionMode);
-    setSteps(structuredClone(experiment.steps));
-    setError(null);
-    setNotice(null);
   };
 
   const handleDuplicateExperiment = async () => {
@@ -206,9 +223,11 @@ export function ExperimentWorkspacePanel({
     setError(null);
     try {
       await api.deleteExperiment(experiment.id);
+      setConfirmDeleteOpen(false);
       onExperimentDeleted(experiment.id);
     } catch (err) {
       setError(getErrorMessage(err));
+      setConfirmDeleteOpen(false);
     } finally {
       setDeleting(false);
     }
@@ -292,8 +311,8 @@ export function ExperimentWorkspacePanel({
       preLaunchRunIdRef.current = selectedRun?.id ?? null;
       autoSelectedRunIdRef.current = null;
 
-      // Immediately transition to Runs mode so the user sees the live Run & waiting_callback banner.
-      setMode('runs');
+      // Transition to Summary (Runs) mode so the user sees the live Run & waiting_callback banner.
+      setMode('summary');
 
       const startedRun = await api.startRun({
         experimentId: experiment.id,
@@ -316,42 +335,41 @@ export function ExperimentWorkspacePanel({
   };
 
   const isLaunching = launchingMode !== null;
-  const hasActiveRun =
-    selectedRun?.status === 'running' ||
-    selectedRun?.status === 'waiting_callback' ||
-    runs.some((summary) => summary.status === 'running' || summary.status === 'waiting_callback');
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ExperimentHeader
         server={server}
         client={client}
-        experimentName={name.trim() || experiment.name}
+        experimentName={mode === 'edit' ? name.trim() || experiment.name : experiment.name}
         defaultExecutionMode={defaultExecutionMode}
         mode={mode}
-        runCount={runs.length}
-        hasActiveRun={hasActiveRun}
+        formId={formId}
         isDirty={isDirty}
+        saving={saving}
+        duplicating={duplicating}
+        deleting={deleting}
         launchingMode={launchingMode}
-        disabled={saving || deleting}
-        onModeChange={setMode}
+        onSelectServer={onSelectServer}
+        onSelectClient={onSelectClient}
+        onEnterEdit={handleEnterEdit}
+        onCancelEdit={handleCancelEdit}
+        onSaveAndRun={() => void handleLaunchRun(getPrimaryRunAction(defaultExecutionMode))}
         onLaunchRun={(kind) => void handleLaunchRun(kind)}
+        onDuplicateExperiment={() => void handleDuplicateExperiment()}
+        onRequestDeleteExperiment={() => setConfirmDeleteOpen(true)}
       />
 
-      {mode === 'builder' ? (
+      {mode === 'edit' ? (
         <ExperimentBuilderView
+          formId={formId}
           client={client}
-          experiment={experiment}
           name={name}
           description={description}
           defaultExecutionMode={defaultExecutionMode}
           steps={steps}
           expandedStepIds={expandedStepIds}
-          isDirty={isDirty}
-          saving={saving}
-          duplicating={duplicating}
-          deleting={deleting}
-          busy={isLaunching}
+          busy={isLaunching || saving}
           error={error}
           notice={notice}
           onNameChange={(value) => {
@@ -367,9 +385,6 @@ export function ExperimentWorkspacePanel({
             setNotice(null);
           }}
           onSave={(event) => void handleSave(event)}
-          onDiscard={handleDiscardChanges}
-          onDuplicateExperiment={() => void handleDuplicateExperiment()}
-          onDeleteExperiment={handleDeleteExperiment}
           onAddStep={handleAddStep}
           onMoveStep={handleMoveStep}
           onDuplicateStep={handleDuplicateStep}
@@ -382,7 +397,7 @@ export function ExperimentWorkspacePanel({
         <>
           {error ? (
             <div className="shrink-0 border-b border-slate-800 bg-slate-950/70 px-5 py-3">
-              <NoticeBanner tone="danger" title="Run launch error">
+              <NoticeBanner tone="danger" title="Experiment error">
                 {error}
               </NoticeBanner>
             </div>
@@ -399,9 +414,25 @@ export function ExperimentWorkspacePanel({
             onSelectStep={onSelectStep}
             onRunsChanged={onRunsChanged}
             onRunAgain={() => void handleLaunchRun(getPrimaryRunAction(defaultExecutionMode))}
+            onEditExperiment={handleEnterEdit}
           />
         </>
       )}
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title="Delete experiment?"
+        description={
+          <>
+            Delete experiment <strong className="text-slate-100">{experiment.name}</strong> and all
+            of its recorded runs? This action cannot be undone.
+          </>
+        }
+        confirmLabel="Delete Experiment"
+        busy={deleting}
+        onConfirm={handleDeleteExperiment}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </div>
   );
 }

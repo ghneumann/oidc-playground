@@ -56,6 +56,7 @@ export interface RunTimelinePanelProps {
   onSelectStep: (stepId: RunInspectionTarget) => void;
   onRunsChanged: () => void | Promise<void>;
   onRunAgain?: () => void;
+  onEditExperiment?: () => void;
 }
 
 interface PendingEditTarget {
@@ -93,6 +94,7 @@ export function RunTimelinePanel({
   onSelectStep,
   onRunsChanged,
   onRunAgain,
+  onEditExperiment,
 }: RunTimelinePanelProps) {
   const [liveRun, setLiveRun] = useState<Run | null>(selectedRun);
   const [liveAuthorizeUrlsByRunId, setLiveAuthorizeUrlsByRunId] = useState<
@@ -542,7 +544,23 @@ export function RunTimelinePanel({
           {!effectiveRun ? (
             <EmptyState
               title="No run selected"
-              description="Select a run from History or click Run above to start a new execution."
+              description={
+                experiment.steps.length > 0
+                  ? `${experiment.steps.length} ${experiment.steps.length === 1 ? 'step' : 'steps'} configured: ${experiment.steps.map((s) => s.name).join(' → ')}`
+                  : 'No steps configured yet. Edit the experiment to add OIDC steps.'
+              }
+              actions={
+                onEditExperiment ? (
+                  <button
+                    type="button"
+                    onClick={onEditExperiment}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                    <span>Edit Pipeline</span>
+                  </button>
+                ) : undefined
+              }
               className="px-4 py-10"
             />
           ) : (
