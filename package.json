@@ -11,11 +11,12 @@
   "scripts": {
     "check": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/oauth-core --if-present && npm run build --workspace=@oidc-playground/callback-server --if-present && npm run build --workspace=@oidc-playground/storage --if-present && npm run typecheck --workspaces --if-present",
+    "build:packages": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/oauth-core --if-present && npm run build --workspace=@oidc-playground/callback-server --if-present && npm run build --workspace=@oidc-playground/storage --if-present",
+    "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
     "test": "vitest run",
-    "build": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/oauth-core --if-present && npm run build --workspace=@oidc-playground/callback-server --if-present && npm run build --workspace=@oidc-playground/storage --if-present && npm run build --workspace=@oidc-playground/mock-oidc-server --if-present && npm run build --workspace=@oidc-playground/desktop --if-present",
+    "build": "npm run build:packages && npm run build --workspace=@oidc-playground/mock-oidc-server --if-present && npm run build --workspace=@oidc-playground/desktop --if-present",
     "dev": "npm run dev --workspace=@oidc-playground/desktop",
-    "mock-idp": "npm run start --workspace=@oidc-playground/mock-oidc-server"
+    "mock-idp": "npm run build --workspace=@oidc-playground/shared && npm run build --workspace=@oidc-playground/mock-oidc-server && npm run start --workspace=@oidc-playground/mock-oidc-server"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
