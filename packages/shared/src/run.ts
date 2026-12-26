@@ -23,7 +23,6 @@ export const runStatusSchema = z.enum([
   'paused',
   'completed',
   'failed',
-  'cancelled',
 ]);
 export type RunStatus = z.infer<typeof runStatusSchema>;
 
@@ -34,7 +33,6 @@ export const runStepStatusSchema = z.enum([
   'succeeded',
   'failed',
   'skipped',
-  'cancelled',
 ]);
 export type RunStepStatus = z.infer<typeof runStepStatusSchema>;
 

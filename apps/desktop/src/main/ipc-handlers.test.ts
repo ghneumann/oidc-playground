@@ -2,8 +2,14 @@ import { createSign, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { CallbackServerHandle } from '@oidc-playground/callback-server';
 import { createDefaultStepRegistry } from '@oidc-playground/oauth-core';
-import { IPC_INVOKE_CHANNELS, REDACTED_SECRET_MARKER } from '@oidc-playground/shared';
+import {
+  type CallbackResult,
+  IPC_INVOKE_CHANNELS,
+  REDACTED_SECRET_MARKER,
+  type RunUpdatedEvent,
+} from '@oidc-playground/shared';
 import { createWorkspaceStorage } from '@oidc-playground/storage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowRunner } from './flow-runner.js';
@@ -23,6 +29,8 @@ describe('IPC handlers & Electron security invariants', () => {
     keychainAvailable?: boolean;
     fetchDiscovery?: Parameters<typeof createIpcHandlers>[0]['fetchDiscovery'];
     fetchJwks?: Parameters<typeof createIpcHandlers>[0]['fetchJwks'];
+    startCallbackServer?: ConstructorParameters<typeof FlowRunner>[0]['startCallbackServer'];
+    onRunUpdated?: (event: RunUpdatedEvent) => void;
   }) {
     const workspaceDir = await mkdtemp(path.join(tmpdir(), 'oidc-ipc-handlers-'));
     tempDirs.push(workspaceDir);
@@ -48,6 +56,8 @@ describe('IPC handlers & Electron security invariants', () => {
       experiments: storage.experiments,
       runs: storage.runs,
       stepRegistry: createDefaultStepRegistry(),
+      startCallbackServer: options?.startCallbackServer,
+      onRunUpdated: options?.onRunUpdated,
       openExternal,
       copyToClipboard,
     });
@@ -120,6 +130,10 @@ describe('IPC handlers & Electron security invariants', () => {
     });
 
     await expect(handlers['runs:stepNext']({ runId: 'bad-uuid' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+
+    await expect(handlers['runs:pause']({ runId: 'bad-uuid' })).rejects.toMatchObject({
       code: 'VALIDATION_ERROR',
     });
 
@@ -376,6 +390,141 @@ describe('IPC handlers & Electron security invariants', () => {
     expect(imported.serversImported).toBe(1);
     expect(imported.experimentsImported).toBe(2);
     expect(imported.runsImported).toBe(1);
+  });
+
+  it('routes runs:pause and aborts active runs cleanly on runs:delete and parent deletes', async () => {
+    const cancelSpies: Array<ReturnType<typeof vi.fn>> = [];
+    const makeDeferredHandle = (redirectUri: string): CallbackServerHandle => {
+      let rejectWaiter: ((err: Error) => void) | null = null;
+      const cancelSpy = vi.fn(() => {
+        const err = new Error('Callback listener closed');
+        err.name = 'AbortError';
+        rejectWaiter?.(err);
+      });
+      cancelSpies.push(cancelSpy);
+      return {
+        port: 4815,
+        redirectUri,
+        waitForCallback: () =>
+          new Promise<CallbackResult>((_resolve, reject) => {
+            rejectWaiter = reject;
+          }),
+        cancel: cancelSpy,
+      };
+    };
+
+    const waitingRunResolvers: Array<(runId: string) => void> = [];
+    const nextWaitingRun = () =>
+      new Promise<string>((resolve) => {
+        waitingRunResolvers.push(resolve);
+      });
+
+    const { handlers, flowRunner } = await setupHarness({
+      startCallbackServer: vi.fn(async ({ redirectUri }) => makeDeferredHandle(redirectUri)),
+      onRunUpdated: (event) => {
+        if (event.run.status === 'waiting_callback') {
+          waitingRunResolvers.shift()?.(event.run.id);
+        }
+      },
+    });
+
+    const server = await handlers['servers:create']({
+      name: 'Pause IPC Server',
+      issuerUrl: 'http://127.0.0.1:4900',
+      endpointsOverride: {
+        authorization_endpoint: 'http://127.0.0.1:4900/authorize',
+      },
+    });
+    const client = await handlers['clients:create']({
+      serverId: server.id,
+      name: 'Pause IPC Client',
+      clientId: 'pause-ipc-client',
+    });
+    const experiment = await handlers['experiments:create']({
+      clientId: client.id,
+      name: 'Pause IPC Experiment',
+      defaultExecutionMode: 'auto',
+      steps: [{ name: 'Authorize', type: 'authorize', config: { openMode: 'copy_url' } }],
+    });
+
+    // 1. runs:pause reverts the active step to pending and pauses the run
+    const waiting1 = nextWaitingRun();
+    const start1Promise = handlers['runs:start']({ experimentId: experiment.id });
+    const run1Id = await waiting1;
+    expect(flowRunner.isRunActive(run1Id)).toBe(true);
+
+    const paused = await handlers['runs:pause']({ runId: run1Id });
+    const started1 = await start1Promise;
+    expect(paused).toEqual(started1);
+    expect(paused.status).toBe('paused');
+    expect(paused.completedAt).toBeNull();
+    expect(paused.steps[0]?.status).toBe('pending');
+    expect(cancelSpies[0]).toHaveBeenCalledTimes(1);
+
+    // 2. runs:delete aborts active run without re-creating the deleted run file
+    const waiting2 = nextWaitingRun();
+    const start2Promise = handlers['runs:start']({ experimentId: experiment.id });
+    const run2Id = await waiting2;
+    expect(flowRunner.isRunActive(run2Id)).toBe(true);
+
+    await handlers['runs:delete']({ id: run2Id });
+    await start2Promise;
+    expect(cancelSpies[1]).toHaveBeenCalledTimes(1);
+    expect(flowRunner.isRunActive(run2Id)).toBe(false);
+    expect(await handlers['runs:get']({ id: run2Id })).toBeNull();
+
+    // 3. experiments:delete cascades and aborts active run cleanly
+    const expToDelete = await handlers['experiments:create']({
+      clientId: client.id,
+      name: 'Experiment Delete While Active',
+      defaultExecutionMode: 'auto',
+      steps: [{ name: 'Authorize', type: 'authorize', config: { openMode: 'copy_url' } }],
+    });
+    const waiting3 = nextWaitingRun();
+    const start3Promise = handlers['runs:start']({ experimentId: expToDelete.id });
+    const run3Id = await waiting3;
+    expect(flowRunner.isRunActive(run3Id)).toBe(true);
+
+    await handlers['experiments:delete']({ id: expToDelete.id });
+    await start3Promise;
+    expect(cancelSpies[2]).toHaveBeenCalledTimes(1);
+    expect(flowRunner.isRunActive(run3Id)).toBe(false);
+    expect(await handlers['runs:get']({ id: run3Id })).toBeNull();
+
+    // 4. clients:delete cascades and aborts active run cleanly
+    const clientToDelete = await handlers['clients:create']({
+      serverId: server.id,
+      name: 'Client Delete While Active',
+      clientId: 'client-delete-active',
+    });
+    const expOnClient = await handlers['experiments:create']({
+      clientId: clientToDelete.id,
+      name: 'Client Child Experiment',
+      defaultExecutionMode: 'auto',
+      steps: [{ name: 'Authorize', type: 'authorize', config: { openMode: 'copy_url' } }],
+    });
+    const waiting4 = nextWaitingRun();
+    const start4Promise = handlers['runs:start']({ experimentId: expOnClient.id });
+    const run4Id = await waiting4;
+    expect(flowRunner.isRunActive(run4Id)).toBe(true);
+
+    await handlers['clients:delete']({ id: clientToDelete.id });
+    await start4Promise;
+    expect(cancelSpies[3]).toHaveBeenCalledTimes(1);
+    expect(flowRunner.isRunActive(run4Id)).toBe(false);
+    expect(await handlers['runs:get']({ id: run4Id })).toBeNull();
+
+    // 5. servers:delete cascades and aborts active run cleanly
+    const waiting5 = nextWaitingRun();
+    const start5Promise = handlers['runs:start']({ experimentId: experiment.id });
+    const run5Id = await waiting5;
+    expect(flowRunner.isRunActive(run5Id)).toBe(true);
+
+    await handlers['servers:delete']({ id: server.id });
+    await start5Promise;
+    expect(cancelSpies[4]).toHaveBeenCalledTimes(1);
+    expect(flowRunner.isRunActive(run5Id)).toBe(false);
+    expect(await handlers['runs:get']({ id: run5Id })).toBeNull();
   });
 
   it('enforces Electron BrowserWindow hardening flags and trusted navigation rules', () => {

@@ -408,7 +408,7 @@ describe('IPC contract and core interface type contracts', () => {
       'runs:start',
       'runs:stepNext',
       'runs:continue',
-      'runs:cancel',
+      'runs:pause',
       'runs:delete',
       'runs:appendStep',
       'runs:updatePendingStep',
@@ -422,6 +422,8 @@ describe('IPC contract and core interface type contracts', () => {
     ];
 
     expect(IPC_INVOKE_CHANNELS).toEqual(expectedInvokeChannels);
+    expect(IPC_INVOKE_CHANNELS).toContain('runs:pause');
+    expect(IPC_INVOKE_CHANNELS).not.toContain('runs:cancel');
     expect(IPC_EVENT_CHANNELS).toEqual(['run:updated']);
 
     // Compile-time assertions for IpcContract, StepHandler, and Repository interfaces

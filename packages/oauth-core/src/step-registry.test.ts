@@ -309,7 +309,7 @@ describe('StepRegistry & v1 StepHandlers', () => {
     expect(Object.keys(runContext.stepOutputs)).toHaveLength(4);
   });
 
-  it('handles missing endpoints and cancelled authorize callbacks cleanly', async () => {
+  it('handles missing endpoints and aborted authorize callbacks cleanly', async () => {
     const registry = createDefaultStepRegistry();
     const { server, client } = makeFixtureObjects('http://127.0.0.1:4999');
     const emptyEndpoints = resolveEffectiveEndpoints({
@@ -363,21 +363,21 @@ describe('StepRegistry & v1 StepHandlers', () => {
     expect(noRefreshEp.status).toBe('failed');
     expect(noRefreshEp.errorMessage).toContain('Missing token_endpoint');
 
-    // Cancelled authorize callback preserves pre-callback outputs (authorizeUrl/state/nonce)
+    // Aborted authorize callback preserves pre-callback outputs (authorizeUrl/state/nonce)
     const validEndpoints = resolveEffectiveEndpoints(server);
     const abortController = new AbortController();
-    const cancelledAuth = await registry.execute('authorize', {
+    const abortedAuth = await registry.execute('authorize', {
       ...baseCtx('authorize', authorizeStepConfigSchema.parse({}), validEndpoints),
       signal: abortController.signal,
       waitForCallback: async () => {
         abortController.abort();
-        const err = new Error('Cancelled');
+        const err = new Error('Aborted');
         err.name = 'AbortError';
         throw err;
       },
     });
-    expect(cancelledAuth.status).toBe('cancelled');
-    expect(cancelledAuth.outputs.authorizeUrl).toContain('/authorize');
-    expect(cancelledAuth.outputs.state).toBeDefined();
+    expect(abortedAuth.status).toBe('aborted');
+    expect(abortedAuth.outputs.authorizeUrl).toContain('/authorize');
+    expect(abortedAuth.outputs.state).toBeDefined();
   });
 });

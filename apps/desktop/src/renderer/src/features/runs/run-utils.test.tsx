@@ -221,15 +221,25 @@ describe('run-utils', () => {
     expect(cleared).toEqual({ nextHydratedRunId: null, nextSelectedRun: null });
   });
 
-  it('computes execution capabilities for paused, waiting_callback, and completed runs', () => {
+  it('computes execution capabilities for paused, running, waiting_callback, and completed runs', () => {
     const pausedRun = makeSampleRun({ status: 'paused' });
     expect(getRunExecutionCapabilities(pausedRun)).toEqual({
       isActivelyExecuting: false,
       hasPendingSteps: true,
       canStepNext: true,
       canContinue: true,
-      canCancel: false,
+      canPause: false,
       canAppendStep: true,
+    });
+
+    const runningRun = makeSampleRun({ status: 'running' });
+    expect(getRunExecutionCapabilities(runningRun)).toEqual({
+      isActivelyExecuting: true,
+      hasPendingSteps: true,
+      canStepNext: false,
+      canContinue: false,
+      canPause: true,
+      canAppendStep: false,
     });
 
     const waitingRun = makeSampleRun({ status: 'waiting_callback' });
@@ -238,7 +248,7 @@ describe('run-utils', () => {
       hasPendingSteps: true,
       canStepNext: false,
       canContinue: false,
-      canCancel: true,
+      canPause: true,
       canAppendStep: false,
     });
 
@@ -256,7 +266,7 @@ describe('run-utils', () => {
       hasPendingSteps: false,
       canStepNext: false,
       canContinue: false,
-      canCancel: false,
+      canPause: false,
       canAppendStep: true,
     });
   });
@@ -388,11 +398,47 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
     expect(html).toContain('http://127.0.0.1:4900/authorize?client_id=demo-client');
     expect(html).toContain('Copy URL');
     expect(html).toContain('Open Browser');
-    expect(html).toContain('Cancel');
+    expect(html).toContain('Pause');
+    expect(html).not.toContain('>Cancel<');
+    expect(html).not.toContain('>Stop<');
     expect(html).toContain('Run Context / Latest Tokens');
     // Col 3: Contextual authorize step inspector
     expect(html).toContain('Callback &amp; Params');
     expect(html).toContain('Inputs &amp; Outputs');
+  });
+
+  it('renders Pause button in the active running toolbar without Stop or Cancel', () => {
+    const sample = makeSampleRun();
+    const firstStep = sample.steps[0];
+    const secondStep = sample.steps[1];
+    if (!firstStep || !secondStep) {
+      throw new Error('Expected sample steps');
+    }
+    const runningRun = makeSampleRun({
+      status: 'running',
+      steps: [firstStep, { ...secondStep, status: 'running', startedAt: NOW }],
+    });
+
+    const runningHtml = renderToStaticMarkup(
+      <RunTimelinePanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        experiment={SAMPLE_EXPERIMENT}
+        runs={[]}
+        selectedRun={runningRun}
+        selectedStepId={secondStep.id}
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+      />,
+    );
+
+    expect(runningHtml).toContain('Executing step…');
+    expect(runningHtml).toContain('>Pause<');
+    expect(runningHtml).not.toContain('>Stop<');
+    expect(runningHtml).not.toContain('>Cancel<');
+    expect(runningHtml).not.toContain('Next Step');
+    expect(runningHtml).not.toContain('Run All');
   });
 
   it('renders template/ad-hoc badges, pending edit/remove controls, and Add Ad-Hoc Step on paused & completed runs', () => {
@@ -416,7 +462,9 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
     expect(pausedHtml).toContain('1.25s');
     expect(pausedHtml).toContain('Next Step');
     expect(pausedHtml).toContain('Run All');
-    expect(pausedHtml).not.toContain('aria-label="Stop run"');
+    expect(pausedHtml).not.toContain('>Pause<');
+    expect(pausedHtml).not.toContain('>Stop<');
+    expect(pausedHtml).not.toContain('>Cancel<');
     expect(pausedHtml).toContain('Edit pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).toContain('Remove pending step Token Exchange (Ad-hoc)');
     expect(pausedHtml).not.toContain('Edit pending step Authorize (PKCE)');

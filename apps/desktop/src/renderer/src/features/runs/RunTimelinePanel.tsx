@@ -14,10 +14,10 @@ import {
   FastForward,
   History,
   Layers,
+  Pause,
   Pencil,
   Play,
   Radio,
-  Square,
   StepForward,
   Trash2,
 } from 'lucide-react';
@@ -77,7 +77,6 @@ function getRunStatusDotClass(status: RunStatus): string {
     case 'paused':
       return 'bg-amber-300';
     case 'pending':
-    case 'cancelled':
       return 'bg-slate-500';
   }
 }
@@ -100,7 +99,7 @@ export function RunTimelinePanel({
     Record<string, string | null>
   >({});
   const [busyAction, setBusyAction] = useState<
-    'step_next' | 'continue' | 'cancel' | 'delete_run' | 'save_pending' | 'remove_pending' | null
+    'step_next' | 'continue' | 'pause' | 'delete_run' | 'save_pending' | 'remove_pending' | null
   >(null);
   const [editingTarget, setEditingTarget] = useState<PendingEditTarget | null>(null);
   const [deleteTargetRun, setDeleteTargetRun] = useState<RunSummary | null>(null);
@@ -205,14 +204,14 @@ export function RunTimelinePanel({
     }
   };
 
-  const handleCancelRun = async () => {
+  const handlePauseRun = async () => {
     if (!effectiveRun) {
       return;
     }
-    setBusyAction('cancel');
+    setBusyAction('pause');
     setError(null);
     try {
-      const updated = await api.cancelRun(effectiveRun.id);
+      const updated = await api.pauseRun(effectiveRun.id);
       setLiveRun(updated);
       await onRunsChanged();
     } catch (err) {
@@ -477,7 +476,7 @@ export function RunTimelinePanel({
         {/* Pinned Debugger Toolbar (hidden during waiting_callback & terminal states) */}
         {effectiveRun &&
         effectiveRun.status !== 'waiting_callback' &&
-        (capabilities.canStepNext || capabilities.canContinue || capabilities.canCancel) ? (
+        (capabilities.canStepNext || capabilities.canContinue || capabilities.canPause) ? (
           <div className="shrink-0 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
             {effectiveRun.status === 'running' ? (
               <div className="flex items-center justify-between gap-2">
@@ -490,12 +489,12 @@ export function RunTimelinePanel({
                 </span>
                 <button
                   type="button"
-                  disabled={busyAction === 'cancel'}
-                  onClick={() => void handleCancelRun()}
-                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-45"
+                  disabled={busyAction === 'pause'}
+                  onClick={() => void handlePauseRun()}
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/20 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-45"
                 >
-                  <Square className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>{busyAction === 'cancel' ? 'Stopping…' : 'Stop'}</span>
+                  <Pause className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{busyAction === 'pause' ? 'Pausing…' : 'Pause'}</span>
                 </button>
               </div>
             ) : (
@@ -564,12 +563,12 @@ export function RunTimelinePanel({
 
                     <button
                       type="button"
-                      disabled={busyAction === 'cancel'}
-                      onClick={() => void handleCancelRun()}
-                      className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-50"
+                      disabled={busyAction === 'pause'}
+                      onClick={() => void handlePauseRun()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-400/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-50"
                     >
-                      <Square className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                      <span>{busyAction === 'cancel' ? 'Stopping…' : 'Cancel'}</span>
+                      <Pause className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span>{busyAction === 'pause' ? 'Pausing…' : 'Pause'}</span>
                     </button>
                   </div>
 

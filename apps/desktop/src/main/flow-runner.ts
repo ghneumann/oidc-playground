@@ -75,6 +75,8 @@ export interface FlowRunnerOptions {
   generateId?: () => string;
 }
 
+type ActiveStopMode = 'pause' | 'abort';
+
 interface ActiveRunState {
   readonly runId: string;
   readonly experimentId: string;
@@ -82,8 +84,76 @@ interface ActiveRunState {
   readonly serverId: string;
   readonly abortController: AbortController;
   activeCallback: CallbackServerHandle | null;
-  cancelled: boolean;
+  stopMode: ActiveStopMode | null;
   readonly completionPromise: Promise<Run>;
+}
+
+function isActiveStopping(activeState: ActiveRunState): boolean {
+  return activeState.stopMode !== null || activeState.abortController.signal.aborted;
+}
+
+function revertStepToPending(step: RunStep): RunStep {
+  return runStepSchema.parse({
+    ...step,
+    status: 'pending',
+    inputsResolved: null,
+    outputs: null,
+    errorMessage: null,
+    traceIds: [],
+    startedAt: null,
+    completedAt: null,
+  });
+}
+
+function revertActiveStepsToPending(run: Run): Run {
+  const revertedStepIds = new Set<string>();
+  const removedTraceIds = new Set<string>();
+  const updatedSteps = run.steps.map((step) => {
+    if (step.status === 'running' || step.status === 'waiting_callback') {
+      revertedStepIds.add(step.id);
+      for (const traceId of step.traceIds) {
+        removedTraceIds.add(traceId);
+      }
+      return revertStepToPending(step);
+    }
+    return step;
+  });
+
+  const remainingTraces =
+    revertedStepIds.size > 0 || removedTraceIds.size > 0
+      ? run.traces.filter(
+          (trace) => !removedTraceIds.has(trace.id) && !revertedStepIds.has(trace.runStepId),
+        )
+      : run.traces;
+
+  return runSchema.parse({
+    ...run,
+    status: 'paused',
+    completedAt: null,
+    steps: updatedSteps,
+    traces: remainingTraces,
+  });
+}
+
+function revertStepAttemptToPending(run: Run, stepIndex: number): Run {
+  const existingStep = run.steps[stepIndex];
+  if (!existingStep) {
+    return run;
+  }
+
+  const removedTraceIds = new Set<string>(existingStep.traceIds);
+  const nextSteps = [...run.steps];
+  nextSteps[stepIndex] = revertStepToPending(existingStep);
+
+  const remainingTraces = run.traces.filter(
+    (trace) => !removedTraceIds.has(trace.id) && trace.runStepId !== existingStep.id,
+  );
+
+  return runSchema.parse({
+    ...run,
+    steps: nextSteps,
+    traces: remainingTraces,
+  });
 }
 
 function createAbortError(message: string): Error {
@@ -245,61 +315,41 @@ export class FlowRunner {
     return this.runExecution(run, 'all');
   }
 
-  async cancel(runId: string): Promise<Run> {
+  async pause(runId: string): Promise<Run> {
     const validRunId = this.parseUuid(runId, 'runId');
     const active = this.activeRuns.get(validRunId);
 
     if (active) {
-      active.cancelled = true;
-      active.abortController.abort(createAbortError('Run cancelled by user'));
-      if (active.activeCallback !== null) {
-        const callbackHandle = active.activeCallback;
-        active.activeCallback = null;
-        callbackHandle.cancel();
-      }
-      return active.completionPromise;
+      return this.stopActiveRun(active, 'pause', 'Run paused by user');
     }
 
     const run = await this.rehydrateRun(validRunId);
-    if (run.status === 'cancelled' || run.status === 'completed' || run.status === 'failed') {
+    if (run.status === 'completed' || run.status === 'failed') {
       return run;
     }
 
-    const now = this.now();
-    const updatedSteps = run.steps.map((step) => {
-      if (step.status === 'running' || step.status === 'waiting_callback') {
-        return runStepSchema.parse({
-          ...step,
-          status: 'cancelled',
-          errorMessage: step.errorMessage ?? 'Run cancelled by user',
-          completedAt: now,
-        });
-      }
-      return step;
-    });
+    const hasActiveSteps = run.steps.some(
+      (step) => step.status === 'running' || step.status === 'waiting_callback',
+    );
+    if (run.status === 'paused' && !hasActiveSteps) {
+      return run;
+    }
 
-    const cancelledRun = runSchema.parse({
-      ...run,
-      status: 'cancelled',
-      completedAt: now,
-      steps: updatedSteps,
-    });
-
-    return this.persistAndEmit(cancelledRun, null);
+    const pausedRun = revertActiveStepsToPending(run);
+    return this.persistAndEmit(pausedRun, null);
   }
 
-  async cancelAll(): Promise<void> {
-    const activeIds = [...this.activeRuns.keys()];
-    await Promise.allSettled(activeIds.map((id) => this.cancel(id)));
+  async shutdown(): Promise<void> {
+    await this.abortRunsFor({});
   }
 
-  async cancelRunsFor(filter: {
+  async abortRunsFor(filter: {
     runId?: string;
     experimentId?: string;
     clientId?: string;
     serverId?: string;
   }): Promise<void> {
-    const matchingIds: string[] = [];
+    const matching: ActiveRunState[] = [];
     for (const active of this.activeRuns.values()) {
       if (filter.runId !== undefined && active.runId !== filter.runId) {
         continue;
@@ -313,9 +363,28 @@ export class FlowRunner {
       if (filter.serverId !== undefined && active.serverId !== filter.serverId) {
         continue;
       }
-      matchingIds.push(active.runId);
+      matching.push(active);
     }
-    await Promise.allSettled(matchingIds.map((id) => this.cancel(id)));
+    await Promise.allSettled(
+      matching.map((active) => this.stopActiveRun(active, 'abort', 'Run aborted during teardown')),
+    );
+  }
+
+  private stopActiveRun(
+    active: ActiveRunState,
+    mode: ActiveStopMode,
+    reason: string,
+  ): Promise<Run> {
+    if (active.stopMode !== 'abort') {
+      active.stopMode = mode;
+    }
+    active.abortController.abort(createAbortError(reason));
+    if (active.activeCallback !== null) {
+      const callbackHandle = active.activeCallback;
+      active.activeCallback = null;
+      callbackHandle.cancel();
+    }
+    return active.completionPromise;
   }
 
   async appendStep(input: RunAppendStepInput): Promise<Run> {
@@ -353,8 +422,7 @@ export class FlowRunner {
       completedAt: null,
     });
 
-    const shouldResumeToPaused =
-      run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled';
+    const shouldResumeToPaused = run.status === 'completed' || run.status === 'failed';
 
     const updatedRun = runSchema.parse({
       ...run,
@@ -512,7 +580,7 @@ export class FlowRunner {
   }
 
   private assertResumableWithPendingSteps(run: Run): void {
-    if (run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled') {
+    if (run.status === 'completed' || run.status === 'failed') {
       throw new FlowRunnerError(
         'RUN_NOT_RESUMABLE',
         `Run "${run.id}" has status "${run.status}". Append an ad-hoc step to resume execution.`,
@@ -544,7 +612,7 @@ export class FlowRunner {
       serverId: initialRun.serverId,
       abortController,
       activeCallback: null,
-      cancelled: false,
+      stopMode: null,
       completionPromise,
     };
 
@@ -564,6 +632,14 @@ export class FlowRunner {
     return completionPromise;
   }
 
+  private async finalizeStoppedRun(currentRun: Run, activeState: ActiveRunState): Promise<Run> {
+    const pausedRun = revertActiveStepsToPending(currentRun);
+    if (activeState.stopMode === 'abort') {
+      return pausedRun;
+    }
+    return this.persistAndEmit(pausedRun, null);
+  }
+
   private async executeLoop(
     initialRun: Run,
     mode: 'single' | 'all',
@@ -572,16 +648,8 @@ export class FlowRunner {
     let currentRun = initialRun;
 
     while (true) {
-      if (activeState.cancelled || activeState.abortController.signal.aborted) {
-        currentRun = await this.persistAndEmit(
-          runSchema.parse({
-            ...currentRun,
-            status: 'cancelled',
-            completedAt: this.now(),
-          }),
-          null,
-        );
-        return currentRun;
+      if (isActiveStopping(activeState)) {
+        return this.finalizeStoppedRun(currentRun, activeState);
       }
 
       const nextIndex = currentRun.steps.findIndex((step) => step.status === 'pending');
@@ -611,6 +679,9 @@ export class FlowRunner {
           startedAt: skippedAt,
           completedAt: skippedAt,
         });
+        if (isActiveStopping(activeState)) {
+          return this.finalizeStoppedRun(currentRun, activeState);
+        }
         currentRun = await this.persistAndEmit(
           runSchema.parse({
             ...currentRun,
@@ -626,20 +697,8 @@ export class FlowRunner {
       const stepOutcome = await this.executeSingleStep(currentRun, nextIndex, activeState);
       currentRun = stepOutcome.run;
 
-      if (
-        stepOutcome.status === 'cancelled' ||
-        activeState.cancelled ||
-        activeState.abortController.signal.aborted
-      ) {
-        currentRun = await this.persistAndEmit(
-          runSchema.parse({
-            ...currentRun,
-            status: 'cancelled',
-            completedAt: this.now(),
-          }),
-          null,
-        );
-        return currentRun;
+      if (stepOutcome.status === 'aborted' || isActiveStopping(activeState)) {
+        return this.finalizeStoppedRun(currentRun, activeState);
       }
 
       if (stepOutcome.status === 'failed' && !targetStep.continueOnError) {
@@ -689,6 +748,10 @@ export class FlowRunner {
       );
     }
 
+    if (isActiveStopping(activeState)) {
+      return this.finalizeStoppedRun(currentRun, activeState);
+    }
+
     currentRun = await this.persistAndEmit(
       runSchema.parse({
         ...currentRun,
@@ -704,13 +767,17 @@ export class FlowRunner {
     initialRun: Run,
     stepIndex: number,
     activeState: ActiveRunState,
-  ): Promise<{ run: Run; status: 'succeeded' | 'failed' | 'cancelled' }> {
+  ): Promise<{ run: Run; status: 'succeeded' | 'failed' | 'aborted' }> {
     const step = initialRun.steps[stepIndex];
     if (!step) {
       throw new FlowRunnerError(
         'NOT_FOUND',
         `RunStep at index ${stepIndex} not found in Run "${initialRun.id}"`,
       );
+    }
+
+    if (isActiveStopping(activeState)) {
+      return { run: initialRun, status: 'aborted' };
     }
 
     const startedAt = this.now();
@@ -732,8 +799,21 @@ export class FlowRunner {
       null,
     );
 
+    if (isActiveStopping(activeState)) {
+      return {
+        run: revertStepAttemptToPending(currentRun, stepIndex),
+        status: 'aborted',
+      };
+    }
+
     const server = await this.servers.getById(currentRun.serverId);
     const client = await this.clients.getById(currentRun.clientId);
+    if (isActiveStopping(activeState)) {
+      return {
+        run: revertStepAttemptToPending(currentRun, stepIndex),
+        status: 'aborted',
+      };
+    }
     if (!server || !client) {
       const missingLabel = !server
         ? `Server "${currentRun.serverId}"`
@@ -752,6 +832,12 @@ export class FlowRunner {
       const secretResult = await this.clients.revealSecret(client.id);
       clientSecret = secretResult.clientSecret;
     } catch (error) {
+      if (isActiveStopping(activeState)) {
+        return {
+          run: revertStepAttemptToPending(currentRun, stepIndex),
+          status: 'aborted',
+        };
+      }
       return this.finalizeStepResult(currentRun, stepIndex, {
         status: 'failed',
         inputsResolved: null,
@@ -761,6 +847,13 @@ export class FlowRunner {
       });
     }
 
+    if (isActiveStopping(activeState)) {
+      return {
+        run: revertStepAttemptToPending(currentRun, stepIndex),
+        status: 'aborted',
+      };
+    }
+
     const endpoints = resolveEffectiveEndpoints(server);
     let nextSeq =
       currentRun.traces.length === 0
@@ -768,6 +861,9 @@ export class FlowRunner {
         : Math.max(...currentRun.traces.map((trace) => trace.seq)) + 1;
 
     const appendTraceToCurrentRun = async (rawTrace: HttpTrace): Promise<void> => {
+      if (isActiveStopping(activeState)) {
+        return;
+      }
       const trace = httpTraceSchema.parse(rawTrace);
       const alreadyRecorded = currentRun.traces.some((existing) => existing.id === trace.id);
       const existingStep = currentRun.steps[stepIndex];
@@ -807,7 +903,7 @@ export class FlowRunner {
       redirectUri: string,
       authorizeUrl: string,
     ): Promise<void> => {
-      if (activeState.cancelled || activeState.abortController.signal.aborted) {
+      if (isActiveStopping(activeState)) {
         return;
       }
 
@@ -818,7 +914,7 @@ export class FlowRunner {
           redirectUri,
           ...(this.callbackTimeoutMs !== undefined ? { timeoutMs: this.callbackTimeoutMs } : {}),
         });
-        if (activeState.cancelled || activeState.abortController.signal.aborted) {
+        if (isActiveStopping(activeState)) {
           handle.cancel();
           return;
         }
@@ -826,6 +922,9 @@ export class FlowRunner {
       }
 
       if (!waitingEmitted) {
+        if (isActiveStopping(activeState)) {
+          return;
+        }
         waitingEmitted = true;
         const activeStep = currentRun.steps[stepIndex];
         if (activeStep) {
@@ -843,6 +942,10 @@ export class FlowRunner {
           );
         }
 
+        if (isActiveStopping(activeState)) {
+          return;
+        }
+
         if (step.type === 'authorize') {
           if (step.configSnapshot.openMode === 'system_browser') {
             await this.openExternal(safeAuthorizeUrl);
@@ -851,7 +954,7 @@ export class FlowRunner {
           }
         }
 
-        if (!activeState.cancelled && !activeState.abortController.signal.aborted) {
+        if (!isActiveStopping(activeState)) {
           this.emitUpdate(currentRun, safeAuthorizeUrl);
         }
       }
@@ -885,22 +988,22 @@ export class FlowRunner {
         }
       },
       waitForCallback: async (redirectUri: string, authorizeUrl: string) => {
+        if (isActiveStopping(activeState)) {
+          throw createAbortError('Run paused by user');
+        }
+
         if (callbackStartError !== null) {
           const errorToThrow = callbackStartError;
           callbackStartError = null;
           throw errorToThrow;
         }
 
-        if (activeState.cancelled || activeState.abortController.signal.aborted) {
-          throw createAbortError('Run cancelled by user');
-        }
-
         if (activeState.activeCallback === null) {
           await prepareWaitingCallback(redirectUri, authorizeUrl);
         }
 
-        if (activeState.cancelled || activeState.abortController.signal.aborted) {
-          throw createAbortError('Run cancelled by user');
+        if (isActiveStopping(activeState)) {
+          throw createAbortError('Run paused by user');
         }
 
         const handle = activeState.activeCallback;
@@ -922,14 +1025,13 @@ export class FlowRunner {
     try {
       result = await this.executeRegisteredStep(step, baseCtx);
     } catch (error) {
-      const wasCancelled =
-        activeState.cancelled || activeState.abortController.signal.aborted || isAbortError(error);
+      const wasAborted = isActiveStopping(activeState) || isAbortError(error);
       result = {
-        status: wasCancelled ? 'cancelled' : 'failed',
+        status: wasAborted ? 'aborted' : 'failed',
         inputsResolved: {},
         outputs: {},
         traces: [],
-        errorMessage: wasCancelled ? 'Step cancelled by user' : formatErrorMessage(error),
+        errorMessage: wasAborted ? null : formatErrorMessage(error),
       };
     } finally {
       if (activeState.activeCallback !== null) {
@@ -939,8 +1041,22 @@ export class FlowRunner {
       }
     }
 
+    if (result.status === 'aborted' || isActiveStopping(activeState)) {
+      return {
+        run: revertStepAttemptToPending(currentRun, stepIndex),
+        status: 'aborted',
+      };
+    }
+
     for (const trace of result.traces) {
       await appendTraceToCurrentRun(trace);
+    }
+
+    if (isActiveStopping(activeState)) {
+      return {
+        run: revertStepAttemptToPending(currentRun, stepIndex),
+        status: 'aborted',
+      };
     }
 
     return this.finalizeStepResult(currentRun, stepIndex, {
@@ -956,13 +1072,13 @@ export class FlowRunner {
     currentRun: Run,
     stepIndex: number,
     outcome: {
-      status: 'succeeded' | 'failed' | 'cancelled';
+      status: 'succeeded' | 'failed';
       inputsResolved: Record<string, unknown> | null;
       outputs: StepExecutionResult['outputs'];
       traces: HttpTrace[];
       errorMessage: string | null;
     },
-  ): { run: Run; status: 'succeeded' | 'failed' | 'cancelled' } {
+  ): { run: Run; status: 'succeeded' | 'failed' } {
     const existingStep = currentRun.steps[stepIndex];
     if (!existingStep) {
       throw new FlowRunnerError(
@@ -984,10 +1100,11 @@ export class FlowRunner {
     const nextSteps = [...currentRun.steps];
     nextSteps[stepIndex] = updatedStep;
 
-    const nextContext =
-      outcome.status !== 'cancelled'
-        ? applyStepOutputToContext(currentRun.context, existingStep.id, outcome.outputs)
-        : currentRun.context;
+    const nextContext = applyStepOutputToContext(
+      currentRun.context,
+      existingStep.id,
+      outcome.outputs,
+    );
 
     const updatedRun = runSchema.parse({
       ...currentRun,

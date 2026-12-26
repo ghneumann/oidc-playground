@@ -62,7 +62,7 @@ export interface OidcClientApi {
   startRun(input: RunStartInput): Promise<Run>;
   stepNextRun(runId: string): Promise<Run>;
   continueRun(runId: string): Promise<Run>;
-  cancelRun(runId: string): Promise<Run>;
+  pauseRun(runId: string): Promise<Run>;
   deleteRun(id: string): Promise<void>;
   appendRunStep(input: RunAppendStepInput): Promise<Run>;
   updatePendingRunStep(input: RunUpdatePendingStepInput): Promise<Run>;
@@ -144,7 +144,7 @@ export function createApiClient(
     startRun: (input) => resolveBridge().invoke('runs:start', input),
     stepNextRun: (runId) => resolveBridge().invoke('runs:stepNext', { runId }),
     continueRun: (runId) => resolveBridge().invoke('runs:continue', { runId }),
-    cancelRun: (runId) => resolveBridge().invoke('runs:cancel', { runId }),
+    pauseRun: (runId) => resolveBridge().invoke('runs:pause', { runId }),
     deleteRun: (id) => resolveBridge().invoke('runs:delete', { id }),
     appendRunStep: (input) => resolveBridge().invoke('runs:appendStep', input),
     updatePendingRunStep: (input) => resolveBridge().invoke('runs:updatePendingStep', input),

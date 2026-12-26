@@ -221,7 +221,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
 
     'servers:delete': async (rawRequest) => {
       const { id } = parsePayload(idPayloadSchema, rawRequest, 'servers:delete');
-      await flowRunner.cancelRunsFor({ serverId: id });
+      await flowRunner.abortRunsFor({ serverId: id });
       await storage.servers.delete(id);
       return undefined;
     },
@@ -291,7 +291,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
 
     'clients:delete': async (rawRequest) => {
       const { id } = parsePayload(idPayloadSchema, rawRequest, 'clients:delete');
-      await flowRunner.cancelRunsFor({ clientId: id });
+      await flowRunner.abortRunsFor({ clientId: id });
       await storage.clients.delete(id);
       return undefined;
     },
@@ -329,7 +329,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
 
     'experiments:delete': async (rawRequest) => {
       const { id } = parsePayload(idPayloadSchema, rawRequest, 'experiments:delete');
-      await flowRunner.cancelRunsFor({ experimentId: id });
+      await flowRunner.abortRunsFor({ experimentId: id });
       await storage.experiments.delete(id);
       return undefined;
     },
@@ -369,14 +369,14 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
       return flowRunner.continue(runId);
     },
 
-    'runs:cancel': async (rawRequest) => {
-      const { runId } = parsePayload(runIdPayloadSchema, rawRequest, 'runs:cancel');
-      return flowRunner.cancel(runId);
+    'runs:pause': async (rawRequest) => {
+      const { runId } = parsePayload(runIdPayloadSchema, rawRequest, 'runs:pause');
+      return flowRunner.pause(runId);
     },
 
     'runs:delete': async (rawRequest) => {
       const { id } = parsePayload(idPayloadSchema, rawRequest, 'runs:delete');
-      await flowRunner.cancelRunsFor({ runId: id });
+      await flowRunner.abortRunsFor({ runId: id });
       await storage.runs.delete(id);
       return undefined;
     },
@@ -490,7 +490,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
         'workspace:import',
       );
       if (options?.mode === 'replace') {
-        await flowRunner.cancelAll();
+        await flowRunner.shutdown();
       }
       return storage.importWorkspace(data, options);
     },

@@ -5,7 +5,9 @@ import {
   httpTraceSchema,
   runIndexSchema,
   runSchema,
+  runStatusSchema,
   runStepSchema,
+  runStepStatusSchema,
   runUpdatePendingStepInputSchema,
   runUpdatedEventSchema,
   snapshotExperimentStep,
@@ -322,5 +324,31 @@ describe('runSchema, HttpTrace, RunSummary, and Run events', () => {
       },
     });
     expect(update.patch.type).toBe('userinfo');
+  });
+
+  it('enforces pause-only RunStatus and RunStepStatus enums by rejecting cancelled', () => {
+    for (const status of [
+      'pending',
+      'running',
+      'waiting_callback',
+      'paused',
+      'completed',
+      'failed',
+    ]) {
+      expect(runStatusSchema.safeParse(status).success).toBe(true);
+    }
+    expect(runStatusSchema.safeParse('cancelled').success).toBe(false);
+
+    for (const status of [
+      'pending',
+      'running',
+      'waiting_callback',
+      'succeeded',
+      'failed',
+      'skipped',
+    ]) {
+      expect(runStepStatusSchema.safeParse(status).success).toBe(true);
+    }
+    expect(runStepStatusSchema.safeParse('cancelled').success).toBe(false);
   });
 });

@@ -93,10 +93,7 @@ export function formatRunStepProgress(summary: RunSummary, loadedRun?: Run | nul
   if (loadedRun && loadedRun.id === summary.id) {
     const completedCount = loadedRun.steps.filter(
       (step) =>
-        step.status === 'succeeded' ||
-        step.status === 'failed' ||
-        step.status === 'skipped' ||
-        step.status === 'cancelled',
+        step.status === 'succeeded' || step.status === 'failed' || step.status === 'skipped',
     ).length;
     return `${completedCount}/${loadedRun.steps.length}`;
   }
@@ -199,7 +196,7 @@ export function getRunExecutionCapabilities(run: Run | null): {
   hasPendingSteps: boolean;
   canStepNext: boolean;
   canContinue: boolean;
-  canCancel: boolean;
+  canPause: boolean;
   canAppendStep: boolean;
 } {
   if (!run) {
@@ -208,14 +205,13 @@ export function getRunExecutionCapabilities(run: Run | null): {
       hasPendingSteps: false,
       canStepNext: false,
       canContinue: false,
-      canCancel: false,
+      canPause: false,
       canAppendStep: false,
     };
   }
 
   const isActivelyExecuting = run.status === 'running' || run.status === 'waiting_callback';
-  const isTerminal =
-    run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled';
+  const isTerminal = run.status === 'completed' || run.status === 'failed';
   const hasPendingSteps = run.steps.some((step) => step.status === 'pending');
 
   return {
@@ -223,7 +219,7 @@ export function getRunExecutionCapabilities(run: Run | null): {
     hasPendingSteps,
     canStepNext: !isActivelyExecuting && !isTerminal && hasPendingSteps,
     canContinue: !isActivelyExecuting && !isTerminal && hasPendingSteps,
-    canCancel: isActivelyExecuting,
+    canPause: isActivelyExecuting,
     canAppendStep: !isActivelyExecuting,
   };
 }
