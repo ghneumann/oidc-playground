@@ -280,7 +280,8 @@ describe('renderer UI smoke rendering', () => {
     expect(runsHtml).toContain('History');
     expect(runsHtml).toContain('Step Timeline');
     expect(runsHtml).toContain('Step Inspector');
-    expect(runsHtml).toContain('Run Again');
+    expect(runsHtml).toContain('Start First Run');
+    expect(runsHtml).not.toContain('Run Again');
 
     const inspectorHtml = renderToStaticMarkup(
       <RunInspectorPanel

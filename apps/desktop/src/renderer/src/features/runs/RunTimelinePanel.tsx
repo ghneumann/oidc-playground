@@ -18,7 +18,6 @@ import {
   Layers,
   Pencil,
   Play,
-  Plus,
   Radio,
   Square,
   StepForward,
@@ -367,18 +366,6 @@ export function RunTimelinePanel({
               History
             </h2>
           </div>
-
-          {onRunAgain ? (
-            <button
-              type="button"
-              disabled={launching}
-              onClick={onRunAgain}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:opacity-50"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              <span>Run Again</span>
-            </button>
-          ) : null}
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">

@@ -378,9 +378,9 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
       />,
     );
 
-    // Col 1: Run History + Run Again
+    // Col 1: Run History
     expect(html).toContain('History');
-    expect(html).toContain('Run Again');
+    expect(html).not.toContain('Run Again');
     // Col 2: Waiting callback banner + Run Context item
     expect(html).toContain('Waiting for Loopback Callback');
     expect(html).toContain('http://127.0.0.1:4900/authorize?client_id=demo-client');
