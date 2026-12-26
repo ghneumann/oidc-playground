@@ -667,6 +667,7 @@ export function RunTimelinePanel({
                           <button
                             type="button"
                             aria-pressed={isSelected}
+                            title={step.errorMessage ?? undefined}
                             onClick={() => onSelectStep(step.id)}
                             className="w-full text-left focus-visible:outline-2 focus-visible:outline-sky-400"
                           >
@@ -706,12 +707,6 @@ export function RunTimelinePanel({
                                 </span>
                               ) : null}
                             </div>
-
-                            {step.errorMessage ? (
-                              <p className="mt-1.5 line-clamp-2 rounded border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200">
-                                {step.errorMessage}
-                              </p>
-                            ) : null}
                           </button>
 
                           {canMutatePending ? (

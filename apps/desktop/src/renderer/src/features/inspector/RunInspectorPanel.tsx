@@ -1,5 +1,6 @@
 import type { ClientDTO, JwtInspectionResult, Run, Server } from '@oidc-playground/shared';
 import {
+  AlertCircle,
   Braces,
   Clock,
   FileSearch,
@@ -109,18 +110,6 @@ export function RunInspectorPanel({
       : `${run?.id ?? ''}:step:${target.step.id}`
     : 'empty';
 
-  const [activeTab, setActiveTab] = useState<ContextualInspectorTabId>(
-    () => initialTab ?? tabs[0]?.id ?? 'tokens',
-  );
-  const [activeTokenTab, setActiveTokenTab] = useState<InspectableTokenTab>('id_token');
-
-  const [inspection, setInspection] = useState<JwtInspectionResult | null>(null);
-  const [inspecting, setInspecting] = useState(false);
-  const [inspectError, setInspectError] = useState<string | null>(null);
-  const requestSeqRef = useRef(0);
-  const prevTargetKeyRef = useRef(targetKey);
-  const prevJwksFetchedAtRef = useRef<string | null>(server.jwksFetchedAt);
-
   const resolvedTokens = useMemo(() => {
     if (!run || !target) {
       return resolveAllRunTokens(null, null);
@@ -131,13 +120,52 @@ export function RunInspectorPanel({
     return resolveStepOwnTokens(run, target.step.id);
   }, [run, target]);
 
+  const defaultTab: ContextualInspectorTabId = useMemo(() => {
+    if (
+      target?.kind === 'step' &&
+      target.step.status === 'failed' &&
+      stepTraceCount > 0 &&
+      tabs.some((tab) => tab.id === 'http')
+    ) {
+      if (target.step.type === 'token_exchange' || target.step.type === 'token_refresh') {
+        const hasAnyToken = Boolean(
+          resolvedTokens.id_token.token ||
+            resolvedTokens.access_token.token ||
+            resolvedTokens.refresh_token.token,
+        );
+        if (!hasAnyToken) {
+          return 'http';
+        }
+      } else if (target.step.type === 'userinfo' && !target.step.outputs?.userinfo) {
+        return 'http';
+      }
+    }
+    return tabs[0]?.id ?? 'tokens';
+  }, [
+    target,
+    stepTraceCount,
+    tabs,
+    resolvedTokens.id_token.token,
+    resolvedTokens.access_token.token,
+    resolvedTokens.refresh_token.token,
+  ]);
+
+  const [activeTab, setActiveTab] = useState<ContextualInspectorTabId>(
+    () => initialTab ?? defaultTab,
+  );
+  const [activeTokenTab, setActiveTokenTab] = useState<InspectableTokenTab>('id_token');
+
+  const [inspection, setInspection] = useState<JwtInspectionResult | null>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectError, setInspectError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const prevTargetKeyRef = useRef(targetKey);
+  const prevJwksFetchedAtRef = useRef<string | null>(server.jwksFetchedAt);
+
   useEffect(() => {
     if (prevTargetKeyRef.current !== targetKey) {
       prevTargetKeyRef.current = targetKey;
-      const firstTab = tabs[0]?.id;
-      if (firstTab) {
-        setActiveTab(firstTab);
-      }
+      setActiveTab(defaultTab);
       if (resolvedTokens.id_token.token) {
         setActiveTokenTab('id_token');
       } else if (resolvedTokens.access_token.token) {
@@ -150,7 +178,7 @@ export function RunInspectorPanel({
     }
   }, [
     targetKey,
-    tabs,
+    defaultTab,
     resolvedTokens.id_token.token,
     resolvedTokens.access_token.token,
     resolvedTokens.refresh_token.token,
@@ -307,6 +335,22 @@ export function RunInspectorPanel({
         )}
       </header>
 
+      {/* Step-level Error Banner (above tabs) */}
+      {selectedStep?.errorMessage ? (
+        <div className="shrink-0 bg-slate-950/40 px-4 pt-3 pb-1">
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" aria-hidden="true" />
+            <p className="min-w-0 flex-1 leading-relaxed break-words">
+              <span className="font-semibold text-rose-100">Step error:</span>{' '}
+              {selectedStep.errorMessage}
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {/* Contextual Tabs */}
       <div className="shrink-0 border-b border-slate-800 bg-slate-950/40 px-4">
         <div role="tablist" aria-label="Step inspector tabs" className="-mb-px flex gap-1">
@@ -340,12 +384,6 @@ export function RunInspectorPanel({
 
       {/* Scrollable Contextual Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        {selectedStep?.errorMessage ? (
-          <NoticeBanner tone="danger" title="Step error" className="mb-4">
-            {selectedStep.errorMessage}
-          </NoticeBanner>
-        ) : null}
-
         {isTokenTabActive ? (
           <div
             role="tabpanel"

@@ -390,6 +390,32 @@ describe('inspector UI smoke tests', () => {
     expect(mismatchHtml).toContain('access_denied');
     expect(mismatchHtml).toContain('User denied consent');
     expect(mismatchHtml).toContain('Callback state mismatch');
+    // Step error strip is rendered above the contextual tab bar
+    expect(mismatchHtml.indexOf('Callback state mismatch')).toBeLessThan(
+      mismatchHtml.indexOf('role="tablist"'),
+    );
+
+    // Failed token_exchange with HTTP trace and no tokens defaults to the HTTP tab
+    const failedExchangeStep: RunStep = {
+      ...TOKEN_EXCHANGE_STEP,
+      status: 'failed',
+      outputs: null,
+      errorMessage: 'Token endpoint returned HTTP 400 (invalid_grant)',
+    };
+    const failedExchangeHtml = renderToStaticMarkup(
+      <RunInspectorPanel
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        run={{ ...SAMPLE_RUN, steps: [failedExchangeStep] }}
+        selectedStepId={failedExchangeStep.id}
+      />,
+    );
+    expect(failedExchangeHtml).toContain('Token endpoint returned HTTP 400 (invalid_grant)');
+    expect(failedExchangeHtml.indexOf('Token endpoint returned HTTP 400')).toBeLessThan(
+      failedExchangeHtml.indexOf('role="tablist"'),
+    );
+    expect(failedExchangeHtml).toContain('aria-label="HTTP"');
+    expect(failedExchangeHtml).toContain('http://127.0.0.1:4900/token');
   });
 
   it('renders JwtInspectionView for both Compact JWS and Opaque tokens', () => {
