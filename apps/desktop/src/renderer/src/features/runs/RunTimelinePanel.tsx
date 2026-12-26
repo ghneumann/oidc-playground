@@ -7,10 +7,8 @@ import type {
   RunStep,
   RunSummary,
   Server,
-  StepConfig,
 } from '@oidc-playground/shared';
 import {
-  Check,
   Clock,
   ExternalLink,
   FastForward,
@@ -22,19 +20,18 @@ import {
   Square,
   StepForward,
   Trash2,
-  X,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { CopyButton } from '../../components/CopyButton.js';
 import { EmptyState } from '../../components/EmptyState.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { StatusBadge } from '../../components/StatusBadge.js';
 import { api, getErrorMessage } from '../../lib/api.js';
-import { StepConfigEditor } from '../experiments/StepConfigEditor.js';
 import { RunInspectorPanel } from '../inspector/RunInspectorPanel.js';
 import { RUN_CONTEXT_TARGET, type RunInspectionTarget } from '../inspector/step-inspector-utils.js';
 import { AdHocStepComposer } from './AdHocStepComposer.js';
+import { RunStepDialog, type RunStepDraftValues } from './RunStepDialog.js';
 import {
   buildPendingStepPatch,
   formatDurationMs,
@@ -61,12 +58,10 @@ export interface RunTimelinePanelProps {
   onRunAgain?: () => void;
 }
 
-interface PendingEditDraft {
-  runStepId: string;
-  name: string;
-  enabled: boolean;
-  continueOnError: boolean;
-  config: StepConfig;
+interface PendingEditTarget {
+  step: RunStep;
+  stepIndex: number;
+  initialDraft: RunStepDraftValues;
 }
 
 function getRunStatusDotClass(status: RunStatus): string {
@@ -107,18 +102,18 @@ export function RunTimelinePanel({
   const [busyAction, setBusyAction] = useState<
     'step_next' | 'continue' | 'cancel' | 'delete_run' | 'save_pending' | 'remove_pending' | null
   >(null);
-  const [editingDraft, setEditingDraft] = useState<PendingEditDraft | null>(null);
+  const [editingTarget, setEditingTarget] = useState<PendingEditTarget | null>(null);
   const [deleteTargetRun, setDeleteTargetRun] = useState<RunSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setLiveRun(selectedRun);
-    setEditingDraft((prev) => {
+    setEditingTarget((prev) => {
       if (!prev || !selectedRun) {
         return null;
       }
       const stillPending = selectedRun.steps.some(
-        (step) => step.id === prev.runStepId && step.status === 'pending',
+        (step) => step.id === prev.step.id && step.status === 'pending',
       );
       return stillPending ? prev : null;
     });
@@ -277,39 +272,39 @@ export function RunTimelinePanel({
     await onRunsChanged();
   };
 
-  const startEditingPendingStep = (step: RunStep) => {
+  const startEditingPendingStep = (step: RunStep, stepIndex: number) => {
     if (step.status !== 'pending') {
       return;
     }
     setError(null);
-    setEditingDraft({
-      runStepId: step.id,
-      name: step.name,
-      enabled: step.enabled,
-      continueOnError: step.continueOnError,
-      config: structuredClone(step.configSnapshot),
+    setEditingTarget({
+      step,
+      stepIndex,
+      initialDraft: {
+        name: step.name,
+        enabled: step.enabled,
+        continueOnError: step.continueOnError,
+        config: structuredClone(step.configSnapshot),
+      },
     });
   };
 
-  const handleSavePendingEdit = async (event: FormEvent, step: RunStep) => {
-    event.preventDefault();
-    if (!effectiveRun || !editingDraft || editingDraft.runStepId !== step.id) {
+  const handleSavePendingEdit = async (values: RunStepDraftValues) => {
+    if (!effectiveRun || !editingTarget) {
       return;
     }
     setBusyAction('save_pending');
     setError(null);
     try {
-      const patch = buildPendingStepPatch(step.type, editingDraft);
+      const patch = buildPendingStepPatch(editingTarget.step.type, values);
       const updated = await api.updatePendingRunStep({
         runId: effectiveRun.id,
-        runStepId: step.id,
+        runStepId: editingTarget.step.id,
         patch,
       });
       setLiveRun(updated);
-      setEditingDraft(null);
+      setEditingTarget(null);
       await onRunsChanged();
-    } catch (err) {
-      setError(getErrorMessage(err));
     } finally {
       setBusyAction(null);
     }
@@ -330,8 +325,8 @@ export function RunTimelinePanel({
       if (selectedStepId === runStepId) {
         onSelectStep(null);
       }
-      if (editingDraft?.runStepId === runStepId) {
-        setEditingDraft(null);
+      if (editingTarget?.step.id === runStepId) {
+        setEditingTarget(null);
       }
       await onRunsChanged();
     } catch (err) {
@@ -651,7 +646,6 @@ export function RunTimelinePanel({
                     const isSelected = effectiveTarget === step.id;
                     const duration = formatDurationMs(step.startedAt, step.completedAt);
                     const isPending = step.status === 'pending';
-                    const isEditing = editingDraft?.runStepId === step.id;
                     const canMutatePending = isPending && !capabilities.isActivelyExecuting;
 
                     return (
@@ -715,13 +709,11 @@ export function RunTimelinePanel({
                                 type="button"
                                 disabled={busyAction !== null}
                                 aria-label={`Edit pending step ${step.name}`}
-                                onClick={() =>
-                                  isEditing ? setEditingDraft(null) : startEditingPendingStep(step)
-                                }
+                                onClick={() => startEditingPendingStep(step, index)}
                                 className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-sky-500/50 hover:text-sky-200 disabled:opacity-50"
                               >
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
-                                <span>{isEditing ? 'Close' : 'Edit'}</span>
+                                <span>Edit</span>
                               </button>
                               <button
                                 type="button"
@@ -736,120 +728,26 @@ export function RunTimelinePanel({
                             </div>
                           ) : null}
                         </div>
-
-                        {isEditing && editingDraft ? (
-                          <form
-                            onSubmit={(e) => void handleSavePendingEdit(e, step)}
-                            className="space-y-3 border-t border-slate-800 bg-slate-950/85 p-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-sky-200">
-                                Edit Pending Step
-                              </span>
-                              <button
-                                type="button"
-                                aria-label="Close pending step editor"
-                                onClick={() => setEditingDraft(null)}
-                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
-
-                            <label className="block text-xs font-medium text-slate-300">
-                              Step Name
-                              <input
-                                type="text"
-                                required
-                                value={editingDraft.name}
-                                onChange={(e) =>
-                                  setEditingDraft((prev) =>
-                                    prev ? { ...prev, name: e.target.value } : prev,
-                                  )
-                                }
-                                className="mt-1 w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
-                              />
-                            </label>
-
-                            <div className="flex flex-wrap items-center gap-3">
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={editingDraft.enabled}
-                                  onChange={(e) =>
-                                    setEditingDraft((prev) =>
-                                      prev ? { ...prev, enabled: e.target.checked } : prev,
-                                    )
-                                  }
-                                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-sky-500"
-                                />
-                                <span>Enabled</span>
-                              </label>
-
-                              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 select-none">
-                                <input
-                                  type="checkbox"
-                                  checked={editingDraft.continueOnError}
-                                  onChange={(e) =>
-                                    setEditingDraft((prev) =>
-                                      prev ? { ...prev, continueOnError: e.target.checked } : prev,
-                                    )
-                                  }
-                                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 accent-amber-500"
-                                />
-                                <span>continueOnError</span>
-                              </label>
-                            </div>
-
-                            <StepConfigEditor
-                              type={step.type}
-                              config={editingDraft.config}
-                              client={client}
-                              priorSteps={getRunPriorSteps(effectiveRun.steps, index)}
-                              onChange={(nextConfig) =>
-                                setEditingDraft((prev) =>
-                                  prev ? { ...prev, config: nextConfig } : prev,
-                                )
-                              }
-                              disabled={busyAction === 'save_pending'}
-                              compact
-                            />
-
-                            <div className="flex items-center justify-end gap-1.5 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setEditingDraft(null)}
-                                className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="submit"
-                                disabled={busyAction === 'save_pending'}
-                                className="inline-flex items-center gap-1 rounded-md border border-sky-500 bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>{busyAction === 'save_pending' ? 'Saving…' : 'Save'}</span>
-                              </button>
-                            </div>
-                          </form>
-                        ) : null}
                       </li>
                     );
                   })}
                 </ol>
               )}
-
-              {/* Add Ad-Hoc Step composer available on ANY non-active Run */}
-              <AdHocStepComposer
-                run={effectiveRun}
-                client={client}
-                disabled={!capabilities.canAppendStep || busyAction !== null}
-                onAppendStep={handleAppendAdHocStep}
-              />
             </>
           )}
         </div>
+
+        {/* Sticky Footer: Add Ad-Hoc Step dropdown + dialog */}
+        {effectiveRun ? (
+          <div className="shrink-0 border-t border-slate-800 bg-slate-950/60 p-2.5">
+            <AdHocStepComposer
+              run={effectiveRun}
+              client={client}
+              disabled={!capabilities.canAppendStep || busyAction !== null}
+              onAppendStep={handleAppendAdHocStep}
+            />
+          </div>
+        ) : null}
       </section>
 
       {/* Column 3: Contextual Step Inspector (flex-1) */}
@@ -862,6 +760,22 @@ export function RunTimelinePanel({
           liveAuthorizeUrl={waitingAuthorizeUrl}
         />
       </div>
+
+      <RunStepDialog
+        open={effectiveRun !== null && editingTarget !== null}
+        mode="edit"
+        runId={effectiveRun?.id ?? ''}
+        type={editingTarget?.step.type ?? null}
+        initialDraft={editingTarget?.initialDraft ?? null}
+        client={client}
+        priorSteps={
+          effectiveRun && editingTarget
+            ? getRunPriorSteps(effectiveRun.steps, editingTarget.stepIndex)
+            : []
+        }
+        onSubmit={handleSavePendingEdit}
+        onCancel={() => setEditingTarget(null)}
+      />
 
       <ConfirmModal
         open={deleteTargetRun !== null}

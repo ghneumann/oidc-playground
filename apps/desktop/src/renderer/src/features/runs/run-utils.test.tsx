@@ -2,10 +2,12 @@ import type { ClientDTO, Experiment, Run, RunSummary, Server } from '@oidc-playg
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RUN_CONTEXT_TARGET } from '../inspector/step-inspector-utils.js';
+import { RunStepDialog } from './RunStepDialog.js';
 import { RunTimelinePanel } from './RunTimelinePanel.js';
 import {
   buildAdHocStepInput,
   buildPendingStepPatch,
+  createDefaultAdHocDraft,
   formatDurationMs,
   formatRelativeRunTime,
   formatRunStepProgress,
@@ -446,8 +448,61 @@ describe('RunTimelinePanel 3-Column Master-Detail SSR rendering', () => {
       />,
     );
     expect(completedHtml).toContain('Add Ad-Hoc Step');
+    expect(completedHtml).toContain('aria-haspopup="menu"');
     expect(completedHtml).toContain('Completed');
     expect(completedHtml).toContain('Latest Tokens');
     expect(completedHtml).toContain('Full Context');
+  });
+
+  it('renders RunStepDialog for both create (ad-hoc) and edit (pending) modes', () => {
+    const run = makeSampleRun({ status: 'paused' });
+    const draft = createDefaultAdHocDraft('token_refresh', SAMPLE_CLIENT.defaultScopes);
+
+    const createHtml = renderToStaticMarkup(
+      <RunStepDialog
+        open
+        mode="create"
+        runId={run.id}
+        type="token_refresh"
+        initialDraft={{
+          name: draft.name,
+          enabled: draft.enabled,
+          continueOnError: draft.continueOnError,
+          config: draft.config,
+        }}
+        client={SAMPLE_CLIENT}
+        priorSteps={getRunPriorSteps(run.steps)}
+        onSubmit={vi.fn(async () => {})}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(createHtml).toContain('Add Ad-Hoc Step · Token Refresh');
+    expect(createHtml).toContain('Append Step');
+    expect(createHtml).toContain('Continue on error');
+
+    const editHtml = renderToStaticMarkup(
+      <RunStepDialog
+        open
+        mode="edit"
+        runId={run.id}
+        type="token_exchange"
+        initialDraft={{
+          name: 'Token Exchange (Ad-hoc)',
+          enabled: true,
+          continueOnError: false,
+          config: {
+            code: { mode: 'from_context' },
+            codeVerifier: { mode: 'from_context' },
+            extraTokenParams: {},
+          },
+        }}
+        client={SAMPLE_CLIENT}
+        priorSteps={getRunPriorSteps(run.steps, 1)}
+        onSubmit={vi.fn(async () => {})}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(editHtml).toContain('Edit Step · Token Exchange');
+    expect(editHtml).toContain('Save Changes');
   });
 });
