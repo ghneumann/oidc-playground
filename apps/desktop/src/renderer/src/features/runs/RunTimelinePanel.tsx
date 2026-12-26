@@ -474,6 +474,65 @@ export function RunTimelinePanel({
           )}
         </header>
 
+        {/* Pinned Debugger Toolbar (hidden during waiting_callback & terminal states) */}
+        {effectiveRun &&
+        effectiveRun.status !== 'waiting_callback' &&
+        (capabilities.canStepNext || capabilities.canContinue || capabilities.canCancel) ? (
+          <div className="shrink-0 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
+            {effectiveRun.status === 'running' ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs text-sky-300">
+                  <span
+                    className="h-2 w-2 animate-pulse rounded-full bg-sky-400"
+                    aria-hidden="true"
+                  />
+                  <span>Executing step…</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={busyAction === 'cancel'}
+                  onClick={() => void handleCancelRun()}
+                  className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-45"
+                >
+                  <Square className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{busyAction === 'cancel' ? 'Stopping…' : 'Stop'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {capabilities.canStepNext ? (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleStepNext()}
+                    title="Execute only the next pending step"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
+                  >
+                    <StepForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{busyAction === 'step_next' ? 'Running…' : 'Next Step'}</span>
+                  </button>
+                ) : null}
+
+                {capabilities.canContinue ? (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void handleContinue()}
+                    title="Run all remaining pending steps"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
+                  >
+                    <FastForward
+                      className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span>{busyAction === 'continue' ? 'Running…' : 'Run All'}</span>
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </div>
+        ) : null}
+
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
           {error ? (
             <NoticeBanner tone="danger" title="Run execution error">
@@ -491,100 +550,61 @@ export function RunTimelinePanel({
             <>
               {/* Prominent waiting_callback Banner */}
               {effectiveRun.status === 'waiting_callback' ? (
-                <output className="block space-y-2.5 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-amber-100">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <Radio className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-                        <h3 className="text-xs font-semibold text-amber-200">
-                          Waiting for Loopback Callback
-                        </h3>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-amber-200/85">
-                        Finish login in browser to return to{' '}
-                        <code className="rounded bg-amber-950/60 px-1 py-0.2 font-mono text-[10px]">
-                          {client.redirectUri}
-                        </code>
-                      </p>
+                <output className="block space-y-2.5 rounded-lg border border-amber-500/45 bg-amber-500/10 p-3 text-amber-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <Radio
+                        className="h-3.5 w-3.5 shrink-0 animate-pulse text-amber-400"
+                        aria-hidden="true"
+                      />
+                      <h3 className="truncate text-xs font-semibold text-amber-200">
+                        Waiting for Callback
+                      </h3>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={busyAction === 'cancel'}
+                      onClick={() => void handleCancelRun()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-500/45 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/25 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-50"
+                    >
+                      <Square className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span>{busyAction === 'cancel' ? 'Stopping…' : 'Cancel'}</span>
+                    </button>
                   </div>
 
-                  {waitingAuthorizeUrl ? (
-                    <div className="max-h-20 overflow-y-auto rounded border border-amber-500/30 bg-slate-950/90 p-2 font-mono text-[10px] leading-4 break-all text-amber-100">
-                      {waitingAuthorizeUrl}
-                    </div>
-                  ) : null}
+                  <p className="text-[11px] leading-relaxed text-amber-200/80">
+                    Finish login to return to{' '}
+                    <code className="rounded bg-amber-950/60 px-1 py-0.2 font-mono text-[10px]">
+                      {client.redirectUri}
+                    </code>
+                  </p>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {waitingAuthorizeUrl ? (
-                      <>
-                        <CopyButton text={waitingAuthorizeUrl} label="Copy URL" size="xs" />
+                  {waitingAuthorizeUrl ? (
+                    <>
+                      <div className="max-h-16 overflow-y-auto rounded border border-amber-500/30 bg-slate-950/90 p-2 font-mono text-[10px] leading-4 break-all text-amber-100/90">
+                        {waitingAuthorizeUrl}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
                           type="button"
                           onClick={() => void handleOpenWaitingUrl(waitingAuthorizeUrl)}
-                          className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-500/20 px-2 py-1 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30 focus-visible:outline-2 focus-visible:outline-amber-400"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-medium text-amber-100 transition hover:bg-amber-500/30 focus-visible:outline-2 focus-visible:outline-amber-400"
                         >
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                           <span>Open Browser</span>
                         </button>
-                      </>
-                    ) : null}
-
-                    <button
-                      type="button"
-                      disabled={busyAction === 'cancel'}
-                      onClick={() => void handleCancelRun()}
-                      className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-500/20 px-2 py-1 text-[11px] font-medium text-rose-200 transition hover:bg-rose-500/30 disabled:opacity-50"
-                    >
-                      <Square className="h-3 w-3" aria-hidden="true" />
-                      <span>{busyAction === 'cancel' ? 'Cancelling…' : 'Cancel'}</span>
-                    </button>
-                  </div>
+                        <CopyButton
+                          text={waitingAuthorizeUrl}
+                          label="Copy URL"
+                          size="xs"
+                          className="w-full justify-center py-1.5 text-[11px]"
+                        />
+                      </div>
+                    </>
+                  ) : null}
                 </output>
-              ) : null}
-
-              {/* Live Run Controls */}
-              {capabilities.canStepNext || capabilities.canContinue || capabilities.canCancel ? (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                  {capabilities.canStepNext ? (
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleStepNext()}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-45"
-                    >
-                      <StepForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{busyAction === 'step_next' ? 'Running…' : 'Run Next Step'}</span>
-                    </button>
-                  ) : null}
-
-                  {capabilities.canContinue ? (
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={() => void handleContinue()}
-                      title="Continue executing all remaining steps"
-                      className="inline-flex items-center justify-center gap-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 focus-visible:outline-2 focus-visible:outline-emerald-400 disabled:opacity-45"
-                    >
-                      <FastForward className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>
-                        {busyAction === 'continue' ? 'Continuing…' : 'Continue Remaining'}
-                      </span>
-                    </button>
-                  ) : null}
-
-                  {capabilities.canCancel && effectiveRun.status !== 'waiting_callback' ? (
-                    <button
-                      type="button"
-                      disabled={busyAction === 'cancel'}
-                      onClick={() => void handleCancelRun()}
-                      className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 focus-visible:outline-2 focus-visible:outline-rose-400 disabled:opacity-45"
-                    >
-                      <Square className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>{busyAction === 'cancel' ? 'Cancelling…' : 'Cancel'}</span>
-                    </button>
-                  ) : null}
-                </div>
               ) : null}
 
               {/* Lightweight Top Selectable Item: Run Context / Latest Tokens */}
