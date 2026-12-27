@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startCallbackServer } from '@oidc-playground/callback-server';
 import { createDefaultStepRegistry } from '@oidc-playground/oauth-core';
-import type { RunUpdatedEvent } from '@oidc-playground/shared';
+import type { RunUpdatedEvent, ServerUpdatedEvent } from '@oidc-playground/shared';
 import { createWorkspaceStorage } from '@oidc-playground/storage';
 import {
   BrowserWindow,
@@ -27,6 +27,14 @@ function broadcastRunUpdated(event: RunUpdatedEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
       win.webContents.send('run:updated', event);
+    }
+  }
+}
+
+function broadcastServerUpdated(event: ServerUpdatedEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('server:updated', event);
     }
   }
 }
@@ -87,6 +95,7 @@ function bootstrap(): void {
         clipboard.writeText(text);
       },
     },
+    onServerUpdated: broadcastServerUpdated,
   });
 
   const unregisterIpc = registerIpcHandlers(ipcMain, handlers, {

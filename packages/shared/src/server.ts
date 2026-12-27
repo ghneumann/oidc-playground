@@ -98,11 +98,37 @@ export const serverCreateInputSchema = z
   .object({
     name: z.string().min(1),
     issuerUrl: httpUrlSchema,
+    discoveryJson: oidcDiscoveryDocumentSchema.nullable().optional(),
+    discoveryFetchedAt: isoTimestampSchema.nullable().optional(),
     endpointsOverride: endpointsOverrideSchema.default({}),
     allowInsecureTls: z.boolean().default(false),
   })
   .strict();
 export type ServerCreateInput = z.input<typeof serverCreateInputSchema>;
+
+export const serverPreviewDiscoveryInputSchema = z
+  .object({
+    issuerUrl: httpUrlSchema,
+    allowInsecureTls: z.boolean().default(false),
+  })
+  .strict();
+export type ServerPreviewDiscoveryInput = z.input<typeof serverPreviewDiscoveryInputSchema>;
+
+export const serverPreviewDiscoveryResultSchema = z
+  .object({
+    discoveryUrl: httpUrlSchema,
+    document: oidcDiscoveryDocumentSchema,
+    fetchedAt: isoTimestampSchema,
+  })
+  .strict();
+export type ServerPreviewDiscoveryResult = z.infer<typeof serverPreviewDiscoveryResultSchema>;
+
+export const serverUpdatedEventSchema = z
+  .object({
+    server: serverSchema,
+  })
+  .strict();
+export type ServerUpdatedEvent = z.infer<typeof serverUpdatedEventSchema>;
 
 export const serverUpdateInputSchema = z
   .object({

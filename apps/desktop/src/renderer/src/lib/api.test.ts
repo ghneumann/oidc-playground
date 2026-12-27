@@ -22,6 +22,10 @@ describe('renderer api client', () => {
     await api.updateServer(id, { name: 'IdP 2' });
     await api.deleteServer(id);
     await api.discoverServer(id);
+    await api.previewServerDiscovery({
+      issuerUrl: 'http://127.0.0.1:4900',
+      allowInsecureTls: false,
+    });
     await api.fetchServerJwks(id);
 
     await api.listClients(id);
@@ -110,6 +114,41 @@ describe('renderer api client', () => {
     const stop = api.onRunUpdated(listener);
 
     expect(on).toHaveBeenCalledWith('run:updated', listener);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('subscribes and unsubscribes via onServerUpdated', () => {
+    const unsubscribe = vi.fn();
+    const onServerUpdated = vi.fn(() => unsubscribe);
+    const bridge: OidcApiBridge = {
+      invoke: vi.fn() as unknown as OidcApiBridge['invoke'],
+      on: vi.fn() as unknown as OidcApiBridge['on'],
+      onServerUpdated,
+    };
+
+    const api = createApiClient(() => bridge);
+    const listener = vi.fn();
+    const stop = api.onServerUpdated(listener);
+
+    expect(onServerUpdated).toHaveBeenCalledWith(listener);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to bridge.on("server:updated") when onServerUpdated is absent', () => {
+    const unsubscribe = vi.fn();
+    const on = vi.fn(() => unsubscribe) as unknown as OidcApiBridge['on'];
+    const bridge: OidcApiBridge = {
+      invoke: vi.fn() as unknown as OidcApiBridge['invoke'],
+      on,
+    };
+
+    const api = createApiClient(() => bridge);
+    const listener = vi.fn();
+    const stop = api.onServerUpdated(listener);
+
+    expect(on).toHaveBeenCalledWith('server:updated', listener);
     stop();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });

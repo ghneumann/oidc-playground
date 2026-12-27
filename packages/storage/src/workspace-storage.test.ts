@@ -460,4 +460,181 @@ describe('WorkspaceStorage repositories, runs/index.json, ad-hoc steps, and casc
     const remainingRuns = await storage.runs.list();
     expect(remainingRuns.map((r) => r.id)).toEqual([runB1.id]);
   });
+
+  it('persists discovery on create and invalidates stale discovery/jwks caches on update', async () => {
+    const dir = await makeTempDir();
+    const storage = createWorkspaceStorage({
+      workspaceDir: dir,
+      secretStore: createMockSecretStore(),
+    });
+
+    const discoveryA = {
+      issuer: 'https://issuer-a.example.test',
+      jwks_uri: 'https://issuer-a.example.test/jwks.json',
+    };
+    const discoveryB = {
+      issuer: 'https://issuer-b.example.test',
+      jwks_uri: 'https://issuer-b.example.test/jwks.json',
+    };
+    const jwksA = { keys: [{ kty: 'RSA', kid: 'kid-a', alg: 'RS256', use: 'sig' }] };
+    const jwksTs = '2026-12-26T08:00:00.000Z';
+    const discoveryTs = '2026-12-26T07:00:00.000Z';
+
+    // create: discovery omitted -> both null
+    const plain = await storage.servers.create({
+      name: 'Plain Server',
+      issuerUrl: 'https://plain.example.test',
+    });
+    expect(plain.discoveryJson).toBeNull();
+    expect(plain.discoveryFetchedAt).toBeNull();
+
+    // create: discoveryJson null with discoveryFetchedAt provided -> both null
+    const nullDisc = await storage.servers.create({
+      name: 'Null Disc Server',
+      issuerUrl: 'https://null.example.test',
+      discoveryJson: null,
+      discoveryFetchedAt: discoveryTs,
+    });
+    expect(nullDisc.discoveryJson).toBeNull();
+    expect(nullDisc.discoveryFetchedAt).toBeNull();
+
+    // create: discoveryJson provided without discoveryFetchedAt -> defaults fetchedAt to now
+    const withDiscAutoTs = await storage.servers.create({
+      name: 'Auto Timestamp Server',
+      issuerUrl: discoveryA.issuer,
+      discoveryJson: discoveryA,
+    });
+    expect(withDiscAutoTs.discoveryJson).toEqual(discoveryA);
+    expect(withDiscAutoTs.discoveryFetchedAt).not.toBeNull();
+
+    // create: discoveryJson provided with explicit discoveryFetchedAt -> persists exact timestamp
+    let server = await storage.servers.create({
+      name: 'Explicit Timestamp Server',
+      issuerUrl: discoveryA.issuer,
+      discoveryJson: discoveryA,
+      discoveryFetchedAt: discoveryTs,
+    });
+    expect(server.discoveryFetchedAt).toBe(discoveryTs);
+
+    server = await storage.servers.update(server.id, {
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    expect(server.jwksJson).toEqual(jwksA);
+    expect(server.jwksFetchedAt).toBe(jwksTs);
+
+    // Non-cache updates preserve discovery and JWKS
+    server = await storage.servers.update(server.id, {
+      name: 'Renamed Server',
+      allowInsecureTls: true,
+    });
+    expect(server.discoveryJson).toEqual(discoveryA);
+    expect(server.discoveryFetchedAt).toBe(discoveryTs);
+    expect(server.jwksJson).toEqual(jwksA);
+    expect(server.jwksFetchedAt).toBe(jwksTs);
+
+    // Re-discovery with same effective jwks_uri and omitted discoveryFetchedAt -> defaults fetchedAt, preserves JWKS
+    server = await storage.servers.update(server.id, {
+      discoveryJson: { ...discoveryA, authorization_endpoint: `${discoveryA.issuer}/auth` },
+    });
+    expect(server.discoveryFetchedAt).not.toBe(discoveryTs);
+    expect(server.jwksJson).toEqual(jwksA);
+    expect(server.jwksFetchedAt).toBe(jwksTs);
+
+    // Setting jwks_uri override to same URL as discovered preserves JWKS
+    server = await storage.servers.update(server.id, {
+      endpointsOverride: { jwks_uri: discoveryA.jwks_uri },
+    });
+    expect(server.jwksJson).toEqual(jwksA);
+    expect(server.jwksFetchedAt).toBe(jwksTs);
+
+    // Changing issuerUrl with an explicit jwks_uri override clears discovery but PRESERVES JWKS
+    server = await storage.servers.update(server.id, {
+      issuerUrl: discoveryB.issuer,
+    });
+    expect(server.discoveryJson).toBeNull();
+    expect(server.discoveryFetchedAt).toBeNull();
+    expect(server.jwksJson).toEqual(jwksA);
+    expect(server.jwksFetchedAt).toBe(jwksTs);
+
+    // Changing endpointsOverride.jwks_uri clears JWKS
+    server = await storage.servers.update(server.id, {
+      endpointsOverride: { jwks_uri: 'https://override.example.test/jwks.json' },
+    });
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+
+    // Seed discovery + JWKS again, then change issuerUrl without override -> clears both discovery and JWKS
+    server = await storage.servers.update(server.id, {
+      issuerUrl: discoveryA.issuer,
+      discoveryJson: discoveryA,
+      discoveryFetchedAt: discoveryTs,
+      endpointsOverride: {},
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    server = await storage.servers.update(server.id, {
+      issuerUrl: discoveryB.issuer,
+    });
+    expect(server.discoveryJson).toBeNull();
+    expect(server.discoveryFetchedAt).toBeNull();
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+
+    // Re-discovery changing jwks_uri clears JWKS
+    server = await storage.servers.update(server.id, {
+      discoveryJson: discoveryA,
+      discoveryFetchedAt: discoveryTs,
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    server = await storage.servers.update(server.id, {
+      discoveryJson: discoveryB,
+      discoveryFetchedAt: '2026-12-26T09:00:00.000Z',
+    });
+    expect(server.discoveryJson).toEqual(discoveryB);
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+
+    // Clearing endpointsOverride.jwks_uri back to different discovered jwks_uri clears JWKS
+    server = await storage.servers.update(server.id, {
+      endpointsOverride: { jwks_uri: 'https://custom-jwks.example.test/jwks.json' },
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    server = await storage.servers.update(server.id, {
+      endpointsOverride: {},
+    });
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+
+    // Explicitly setting discoveryJson: null clears discoveryFetchedAt (and JWKS if effective jwks_uri becomes null)
+    server = await storage.servers.update(server.id, {
+      discoveryJson: discoveryB,
+      discoveryFetchedAt: discoveryTs,
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    server = await storage.servers.update(server.id, {
+      discoveryJson: null,
+    });
+    expect(server.discoveryJson).toBeNull();
+    expect(server.discoveryFetchedAt).toBeNull();
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+
+    // Explicitly setting jwksJson: null clears jwksFetchedAt
+    server = await storage.servers.update(server.id, {
+      discoveryJson: discoveryB,
+      discoveryFetchedAt: discoveryTs,
+      jwksJson: jwksA,
+      jwksFetchedAt: jwksTs,
+    });
+    server = await storage.servers.update(server.id, {
+      jwksJson: null,
+    });
+    expect(server.jwksJson).toBeNull();
+    expect(server.jwksFetchedAt).toBeNull();
+    expect(server.discoveryJson).toEqual(discoveryB);
+  });
 });

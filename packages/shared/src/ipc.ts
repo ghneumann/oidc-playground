@@ -16,7 +16,14 @@ import type {
   RunUpdatePendingStepInput,
   RunUpdatedEvent,
 } from './run.js';
-import type { Server, ServerCreateInput, ServerUpdateInput } from './server.js';
+import type {
+  Server,
+  ServerCreateInput,
+  ServerPreviewDiscoveryInput,
+  ServerPreviewDiscoveryResult,
+  ServerUpdateInput,
+  ServerUpdatedEvent,
+} from './server.js';
 import type {
   KeychainStatus,
   WorkspaceExport,
@@ -32,6 +39,7 @@ export const IPC_INVOKE_CHANNELS = [
   'servers:update',
   'servers:delete',
   'servers:discover',
+  'servers:previewDiscovery',
   'servers:fetchJwks',
   // Clients
   'clients:list',
@@ -71,7 +79,7 @@ export const IPC_INVOKE_CHANNELS = [
 
 export type IpcInvokeChannel = (typeof IPC_INVOKE_CHANNELS)[number];
 
-export const IPC_EVENT_CHANNELS = ['run:updated'] as const;
+export const IPC_EVENT_CHANNELS = ['run:updated', 'server:updated'] as const;
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
 export interface IpcInvokeMap {
@@ -82,6 +90,10 @@ export interface IpcInvokeMap {
   'servers:update': { request: { id: string; patch: ServerUpdateInput }; response: Server };
   'servers:delete': { request: { id: string }; response: undefined };
   'servers:discover': { request: { id: string }; response: Server };
+  'servers:previewDiscovery': {
+    request: ServerPreviewDiscoveryInput;
+    response: ServerPreviewDiscoveryResult;
+  };
   'servers:fetchJwks': { request: { id: string }; response: Server };
 
   // Clients
@@ -133,6 +145,7 @@ export interface IpcInvokeMap {
 
 export interface IpcEventMap {
   'run:updated': RunUpdatedEvent;
+  'server:updated': ServerUpdatedEvent;
 }
 
 export type IpcRequestArgs<K extends IpcInvokeChannel> =

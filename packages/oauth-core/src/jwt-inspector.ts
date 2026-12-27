@@ -43,6 +43,7 @@ export interface InspectJwtOptions {
   clockSkewSeconds?: number;
   now?: Date | number;
   jwks?: JwksDocument | null;
+  missingJwksReason?: string;
   refreshJwks?: () => Promise<JwksDocument | null>;
 }
 
@@ -291,7 +292,10 @@ async function evaluateSignature(
       check: {
         claim: 'signature',
         status: 'skipped',
-        message: 'No JWKS provided for signature verification',
+        message:
+          options.missingJwksReason !== undefined && options.missingJwksReason.length > 0
+            ? options.missingJwksReason
+            : 'No JWKS provided for signature verification',
       },
       error: null,
     };

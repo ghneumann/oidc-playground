@@ -23,7 +23,14 @@ import type {
   SecretStore,
   ServerRepository,
 } from './repositories.js';
-import { resolveEffectiveEndpoints, serverCreateInputSchema, serverSchema } from './server.js';
+import {
+  resolveEffectiveEndpoints,
+  serverCreateInputSchema,
+  serverPreviewDiscoveryInputSchema,
+  serverPreviewDiscoveryResultSchema,
+  serverSchema,
+  serverUpdatedEventSchema,
+} from './server.js';
 import type { StepHandler } from './step-handler.js';
 import {
   REDACTED_SECRET_MARKER,
@@ -115,6 +122,128 @@ describe('serverSchema and resolveEffectiveEndpoints', () => {
         issuerUrl: 'ftp://idp.example.com',
       }).success,
     ).toBe(false);
+  });
+
+  it('validates serverCreateInputSchema with and without discovery fields', () => {
+    const discoveryDoc = {
+      issuer: 'https://idp.example.com',
+      authorization_endpoint: 'https://idp.example.com/authorize',
+      token_endpoint: 'https://idp.example.com/token',
+      jwks_uri: 'https://idp.example.com/jwks',
+    };
+
+    const withDiscovery = serverCreateInputSchema.parse({
+      name: 'Discovered IdP',
+      issuerUrl: 'https://idp.example.com',
+      discoveryJson: discoveryDoc,
+      discoveryFetchedAt: NOW,
+    });
+    expect(withDiscovery.discoveryJson).toEqual(discoveryDoc);
+    expect(withDiscovery.discoveryFetchedAt).toBe(NOW);
+
+    const withNullDiscovery = serverCreateInputSchema.parse({
+      name: 'Null Discovery IdP',
+      issuerUrl: 'https://idp.example.com',
+      discoveryJson: null,
+      discoveryFetchedAt: null,
+    });
+    expect(withNullDiscovery.discoveryJson).toBeNull();
+    expect(withNullDiscovery.discoveryFetchedAt).toBeNull();
+
+    const withoutDiscovery = serverCreateInputSchema.parse({
+      name: 'Plain IdP',
+      issuerUrl: 'https://idp.example.com',
+    });
+    expect(withoutDiscovery.discoveryJson).toBeUndefined();
+    expect(withoutDiscovery.discoveryFetchedAt).toBeUndefined();
+
+    expect(
+      serverCreateInputSchema.safeParse({
+        name: 'Bad Timestamp',
+        issuerUrl: 'https://idp.example.com',
+        discoveryJson: discoveryDoc,
+        discoveryFetchedAt: 'not-a-timestamp',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      serverCreateInputSchema.safeParse({
+        name: 'Extra Key',
+        issuerUrl: 'https://idp.example.com',
+        extra: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates serverPreviewDiscovery and serverUpdatedEvent schemas strictly', () => {
+    const previewInput = serverPreviewDiscoveryInputSchema.parse({
+      issuerUrl: 'https://idp.example.com',
+    });
+    expect(previewInput).toEqual({
+      issuerUrl: 'https://idp.example.com',
+      allowInsecureTls: false,
+    });
+
+    const insecureInput = serverPreviewDiscoveryInputSchema.parse({
+      issuerUrl: 'https://self-signed.local',
+      allowInsecureTls: true,
+    });
+    expect(insecureInput.allowInsecureTls).toBe(true);
+
+    expect(
+      serverPreviewDiscoveryInputSchema.safeParse({
+        issuerUrl: 'ftp://idp.example.com',
+      }).success,
+    ).toBe(false);
+    expect(
+      serverPreviewDiscoveryInputSchema.safeParse({
+        issuerUrl: 'https://idp.example.com',
+        unexpected: 1,
+      }).success,
+    ).toBe(false);
+
+    const previewResult = serverPreviewDiscoveryResultSchema.parse({
+      discoveryUrl: 'https://idp.example.com/.well-known/openid-configuration',
+      document: {
+        issuer: 'https://idp.example.com',
+        jwks_uri: 'https://idp.example.com/jwks',
+      },
+      fetchedAt: NOW,
+    });
+    expect(previewResult.discoveryUrl).toBe(
+      'https://idp.example.com/.well-known/openid-configuration',
+    );
+    expect(
+      serverPreviewDiscoveryResultSchema.safeParse({
+        ...previewResult,
+        extra: 'nope',
+      }).success,
+    ).toBe(false);
+    expect(
+      serverPreviewDiscoveryResultSchema.safeParse({
+        ...previewResult,
+        fetchedAt: 'invalid',
+      }).success,
+    ).toBe(false);
+
+    const validServer = serverSchema.parse({
+      schemaVersion: 1,
+      id: SERVER_ID,
+      name: 'Local IdP',
+      issuerUrl: 'http://127.0.0.1:4900',
+      discoveryJson: null,
+      discoveryFetchedAt: null,
+      endpointsOverride: {},
+      jwksJson: null,
+      jwksFetchedAt: null,
+      allowInsecureTls: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    expect(serverUpdatedEventSchema.parse({ server: validServer }).server.id).toBe(SERVER_ID);
+    expect(serverUpdatedEventSchema.safeParse({ server: validServer, extra: true }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -382,7 +511,7 @@ describe('workspace export/import schemas and redacted secrets', () => {
 });
 
 describe('IPC contract and core interface type contracts', () => {
-  it('declares all 35 invoke channels and run:updated push event from architecture.md §8', () => {
+  it('declares all 36 invoke channels and push events from architecture.md §8', () => {
     const expectedInvokeChannels: ReadonlyArray<keyof IpcInvokeMap> = [
       'servers:list',
       'servers:get',
@@ -390,6 +519,7 @@ describe('IPC contract and core interface type contracts', () => {
       'servers:update',
       'servers:delete',
       'servers:discover',
+      'servers:previewDiscovery',
       'servers:fetchJwks',
       'clients:list',
       'clients:get',
@@ -424,11 +554,13 @@ describe('IPC contract and core interface type contracts', () => {
     expect(IPC_INVOKE_CHANNELS).toEqual(expectedInvokeChannels);
     expect(IPC_INVOKE_CHANNELS).toContain('runs:pause');
     expect(IPC_INVOKE_CHANNELS).not.toContain('runs:cancel');
-    expect(IPC_EVENT_CHANNELS).toEqual(['run:updated']);
+    expect(IPC_EVENT_CHANNELS).toEqual(['run:updated', 'server:updated']);
 
     // Compile-time assertions for IpcContract, StepHandler, and Repository interfaces
     const _assertEventKey: keyof IpcEventMap = 'run:updated';
+    const _assertServerEventKey: keyof IpcEventMap = 'server:updated';
     expect(_assertEventKey).toBe('run:updated');
+    expect(_assertServerEventKey).toBe('server:updated');
 
     const _tokenHandler: StepHandler<TokenExchangeStepConfig> = {
       type: 'token_exchange',
@@ -464,7 +596,11 @@ describe('IPC contract and core interface type contracts', () => {
       const unsubscribe = api.on('run:updated', (event) => {
         expect(event.run.id).toBeDefined();
       });
+      const unsubscribeServer = api.on('server:updated', (event) => {
+        expect(event.server.id).toBeDefined();
+      });
       unsubscribe();
+      unsubscribeServer();
     };
     expect(typeof _exerciseIpc).toBe('function');
   });
