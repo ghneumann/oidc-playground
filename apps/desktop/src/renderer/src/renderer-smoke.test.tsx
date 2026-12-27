@@ -213,8 +213,9 @@ describe('renderer UI smoke rendering', () => {
         onStartCreateClient={vi.fn()}
       />,
     );
-    expect(summaryHtml).toContain('Fetch Discovery');
-    expect(summaryHtml).toContain('Fetch JWKS');
+    expect(summaryHtml).not.toContain('Fetch Discovery');
+    expect(summaryHtml).not.toContain('Fetch JWKS');
+    expect(summaryHtml).toContain('1 key cached · auto-managed');
     expect(summaryHtml).toContain('Edit');
     expect(summaryHtml).toContain('Server actions');
     expect(summaryHtml).toContain('Confidential Client');
@@ -222,6 +223,7 @@ describe('renderer UI smoke rendering', () => {
     expect(summaryHtml).toContain('authorization_endpoint');
     expect(summaryHtml).toContain('Discovered');
     expect(summaryHtml).toContain('Overridden');
+    expect(summaryHtml).toContain('http://127.0.0.1:4900/token');
     expect(summaryHtml).toContain('Missing');
     expect(summaryHtml).not.toContain('Save Changes');
 
@@ -237,8 +239,8 @@ describe('renderer UI smoke rendering', () => {
     expect(editHtml).toContain('Editing');
     expect(editHtml).toContain('Cancel');
     expect(editHtml).toContain('Save Changes');
-    expect(editHtml).toContain('Endpoint Overrides');
-    expect(editHtml).not.toContain('Fetch Discovery');
+    expect(editHtml).toContain('Endpoints (Discovery &amp; Overrides)');
+    expect(editHtml).toContain('Re-fetch Discovery');
   });
 
   it('renders ClientEditor summary and edit modes with secret isolation', () => {

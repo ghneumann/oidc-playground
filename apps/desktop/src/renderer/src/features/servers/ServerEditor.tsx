@@ -2,41 +2,37 @@ import {
   type ClientDTO,
   type EndpointKey,
   type Server,
+  type ServerCreateInput,
+  type ServerUpdateInput,
   httpUrlSchema,
 } from '@oidc-playground/shared';
-import {
-  AppWindow,
-  ChevronRight,
-  Globe,
-  KeyRound,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Save,
-  Server as ServerIcon,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
+import { Pencil, RefreshCw, Save, Server as ServerIcon, Trash2 } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from '../../components/ActionMenu.js';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
-import { CopyButton } from '../../components/CopyButton.js';
-import { JsonViewer } from '../../components/JsonViewer.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { PageHeader } from '../../components/PageHeader.js';
 import { StatusBadge } from '../../components/StatusBadge.js';
 import { api, getErrorMessage } from '../../lib/api.js';
+import { ServerFormView } from './ServerFormView.js';
+import { ServerSummaryView } from './ServerSummaryView.js';
 import {
+  type DiscoveryPreviewState,
   type EndpointOverrideDraft,
+  type ServerDetailTab,
+  type ServerViewMode,
   buildEndpointRows,
   createEmptyEndpointOverrideDraft,
+  deriveDiscoveryUrlPreview,
+  getDiscoveryStaleState,
+  hasAnyManualOverride,
+  hasMatchingDiscoveryPreview,
   sanitizeEndpointOverrides,
+  shouldResetServerDraft,
   toEndpointOverrideDraft,
 } from './endpoint-utils.js';
 
-export type ServerViewMode = 'summary' | 'edit';
+export type { ServerDetailTab, ServerViewMode } from './endpoint-utils.js';
 
 export interface ServerEditorProps {
   server: Server | null;
@@ -44,7 +40,10 @@ export interface ServerEditorProps {
   clientCount?: number;
   experimentCountsByClientId?: Record<string, number>;
   initialMode?: ServerViewMode;
-  onCreated: (server: Server) => void;
+  initialTab?: ServerDetailTab;
+  autoDiscover?: boolean;
+  onAutoDiscoverConsumed?: () => void;
+  onCreated: (server: Server, options?: { autoDiscover?: boolean }) => void;
   onUpdated: (server: Server) => void;
   onDeleted: (serverId: string) => void;
   onSelectClient?: (clientId: string) => void;
@@ -52,14 +51,15 @@ export interface ServerEditorProps {
   onCancelCreate?: () => void;
 }
 
-type ServerDetailTab = 'endpoints' | 'discovery' | 'jwks';
-
 export function ServerEditor({
   server,
   clients = [],
   clientCount,
   experimentCountsByClientId = {},
   initialMode = 'summary',
+  initialTab = 'endpoints',
+  autoDiscover = false,
+  onAutoDiscoverConsumed,
   onCreated,
   onUpdated,
   onDeleted,
@@ -78,9 +78,11 @@ export function ServerEditor({
     server ? toEndpointOverrideDraft(server.endpointsOverride) : createEmptyEndpointOverrideDraft(),
   );
   const [overrideErrors, setOverrideErrors] = useState<Partial<Record<EndpointKey, string>>>({});
-  const [activeTab, setActiveTab] = useState<ServerDetailTab>('endpoints');
+  const [activeTab, setActiveTab] = useState<ServerDetailTab>(initialTab);
+  const [discoveryPreview, setDiscoveryPreview] = useState<DiscoveryPreviewState | null>(null);
 
   const [saving, setSaving] = useState(false);
+  const [previewingDiscovery, setPreviewingDiscovery] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [fetchingJwks, setFetchingJwks] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -90,12 +92,15 @@ export function ServerEditor({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const formId = useId();
-  const nameId = useId();
-  const issuerId = useId();
-  const tlsId = useId();
-  const tlsHintId = useId();
+  const syncedServerIdRef = useRef<string | null>(server?.id ?? null);
+  const autoDiscoverTriggeredRef = useRef(false);
 
   useEffect(() => {
+    const nextServerId = server?.id ?? null;
+    if (!shouldResetServerDraft(mode, syncedServerIdRef.current, nextServerId)) {
+      return;
+    }
+    syncedServerIdRef.current = nextServerId;
     setName(server?.name ?? '');
     setIssuerUrl(server?.issuerUrl ?? '');
     setAllowInsecureTls(server?.allowInsecureTls ?? false);
@@ -105,10 +110,11 @@ export function ServerEditor({
         : createEmptyEndpointOverrideDraft(),
     );
     setOverrideErrors({});
+    setDiscoveryPreview(null);
     if (server === null) {
       setMode('edit');
     }
-  }, [server]);
+  }, [server, mode]);
 
   const initialDraft = useMemo(
     () =>
@@ -118,9 +124,44 @@ export function ServerEditor({
     [server],
   );
 
+  const matchingPreview = hasMatchingDiscoveryPreview(discoveryPreview, issuerUrl);
+  const derivedDiscoveryUrl = useMemo(() => deriveDiscoveryUrlPreview(issuerUrl), [issuerUrl]);
+
+  const staleState = useMemo(
+    () =>
+      getDiscoveryStaleState({
+        isCreateMode,
+        savedIssuerUrl: server?.issuerUrl ?? null,
+        hasSavedDiscovery: server !== null && server.discoveryJson !== null,
+        draftIssuerUrl: issuerUrl,
+        preview: discoveryPreview,
+      }),
+    [isCreateMode, server, issuerUrl, discoveryPreview],
+  );
+
+  const activeEditDiscovery = useMemo(
+    () =>
+      matchingPreview && discoveryPreview
+        ? discoveryPreview.document
+        : isCreateMode
+          ? null
+          : (server?.discoveryJson ?? null),
+    [matchingPreview, discoveryPreview, isCreateMode, server?.discoveryJson],
+  );
+
   const isDirty = useMemo(() => {
     if (isCreateMode) {
-      return name.trim().length > 0 || issuerUrl.trim().length > 0 || allowInsecureTls;
+      return (
+        name.trim().length > 0 ||
+        issuerUrl.trim().length > 0 ||
+        allowInsecureTls ||
+        hasAnyManualOverride(
+          Object.fromEntries(
+            Object.entries(overrideDraft).map(([key, value]) => [key, value.trim() || undefined]),
+          ),
+        ) ||
+        matchingPreview
+      );
     }
     const overridesChanged = (Object.keys(overrideDraft) as EndpointKey[]).some(
       (key) => overrideDraft[key].trim() !== initialDraft[key].trim(),
@@ -129,9 +170,19 @@ export function ServerEditor({
       name !== server.name ||
       issuerUrl !== server.issuerUrl ||
       allowInsecureTls !== server.allowInsecureTls ||
-      overridesChanged
+      overridesChanged ||
+      matchingPreview
     );
-  }, [isCreateMode, name, issuerUrl, allowInsecureTls, overrideDraft, initialDraft, server]);
+  }, [
+    isCreateMode,
+    name,
+    issuerUrl,
+    allowInsecureTls,
+    overrideDraft,
+    initialDraft,
+    matchingPreview,
+    server,
+  ]);
 
   const summaryEndpointRows = useMemo(
     () => buildEndpointRows(server?.discoveryJson ?? null, initialDraft),
@@ -139,11 +190,12 @@ export function ServerEditor({
   );
 
   const editEndpointRows = useMemo(
-    () => buildEndpointRows(server?.discoveryJson ?? null, overrideDraft),
-    [server?.discoveryJson, overrideDraft],
+    () => buildEndpointRows(activeEditDiscovery, overrideDraft),
+    [activeEditDiscovery, overrideDraft],
   );
 
   const resetDraftFromServer = () => {
+    syncedServerIdRef.current = server?.id ?? null;
     setName(server?.name ?? '');
     setIssuerUrl(server?.issuerUrl ?? '');
     setAllowInsecureTls(server?.allowInsecureTls ?? false);
@@ -153,6 +205,7 @@ export function ServerEditor({
         : createEmptyEndpointOverrideDraft(),
     );
     setOverrideErrors({});
+    setDiscoveryPreview(null);
     setError(null);
   };
 
@@ -171,7 +224,36 @@ export function ServerEditor({
     setMode('summary');
   };
 
-  const saveChanges = async (): Promise<Server | null> => {
+  const handlePreviewDiscovery = async () => {
+    const trimmedIssuer = issuerUrl.trim();
+    const issuerParsed = httpUrlSchema.safeParse(trimmedIssuer);
+    if (!issuerParsed.success) {
+      setError('Issuer URL must be a valid http:// or https:// URL.');
+      return;
+    }
+
+    setPreviewingDiscovery(true);
+    setError(null);
+    setSuccessMessage(null);
+    try {
+      const result = await api.previewServerDiscovery({
+        issuerUrl: issuerParsed.data,
+        allowInsecureTls,
+      });
+      setDiscoveryPreview({
+        document: result.document,
+        fetchedAt: result.fetchedAt,
+        discoveryUrl: result.discoveryUrl,
+        issuerUrl: issuerParsed.data,
+      });
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setPreviewingDiscovery(false);
+    }
+  };
+
+  const saveServer = async (options?: { autoDiscover?: boolean }): Promise<Server | null> => {
     const trimmedName = name.trim();
     const trimmedIssuer = issuerUrl.trim();
     if (!trimmedName) {
@@ -196,22 +278,38 @@ export function ServerEditor({
     setSuccessMessage(null);
     try {
       if (isCreateMode) {
-        const created = await api.createServer({
+        const payload: ServerCreateInput = {
           name: trimmedName,
           issuerUrl: issuerParsed.data,
           endpointsOverride: overrides,
           allowInsecureTls,
-        });
-        onCreated(created);
+          ...(matchingPreview && discoveryPreview && !options?.autoDiscover
+            ? {
+                discoveryJson: discoveryPreview.document,
+                discoveryFetchedAt: discoveryPreview.fetchedAt,
+              }
+            : {}),
+        };
+        const created = await api.createServer(payload);
+        onCreated(created, options?.autoDiscover ? { autoDiscover: true } : undefined);
         return created;
       }
 
-      const updated = await api.updateServer(server.id, {
+      const patch: ServerUpdateInput = {
         name: trimmedName,
         issuerUrl: issuerParsed.data,
         endpointsOverride: overrides,
         allowInsecureTls,
-      });
+        ...(matchingPreview && discoveryPreview
+          ? {
+              discoveryJson: discoveryPreview.document,
+              discoveryFetchedAt: discoveryPreview.fetchedAt,
+            }
+          : {}),
+      };
+      const updated = await api.updateServer(server.id, patch);
+      setDiscoveryPreview(null);
+      syncedServerIdRef.current = updated.id;
       onUpdated(updated);
       setMode('summary');
       setSuccessMessage('Server configuration saved.');
@@ -226,26 +324,43 @@ export function ServerEditor({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    await saveChanges();
+    await saveServer();
   };
 
-  const handleDiscover = async () => {
-    if (!server) {
+  const runDiscover = useCallback(
+    async (targetServerId: string, options?: { fromCreate?: boolean }) => {
+      setDiscovering(true);
+      setError(null);
+      setSuccessMessage(null);
+      try {
+        const updated = await api.discoverServer(targetServerId);
+        onUpdated(updated);
+        setSuccessMessage(
+          options?.fromCreate
+            ? 'Server created and OIDC discovery document fetched.'
+            : 'OIDC discovery document fetched and cached.',
+        );
+      } catch (err) {
+        setError(
+          options?.fromCreate
+            ? `Server created, but OIDC discovery failed: ${getErrorMessage(err)}`
+            : getErrorMessage(err),
+        );
+      } finally {
+        setDiscovering(false);
+      }
+    },
+    [onUpdated],
+  );
+
+  useEffect(() => {
+    if (!autoDiscover || !server || autoDiscoverTriggeredRef.current) {
       return;
     }
-    setDiscovering(true);
-    setError(null);
-    setSuccessMessage(null);
-    try {
-      const updated = await api.discoverServer(server.id);
-      onUpdated(updated);
-      setSuccessMessage('OIDC discovery document fetched and cached.');
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setDiscovering(false);
-    }
-  };
+    autoDiscoverTriggeredRef.current = true;
+    onAutoDiscoverConsumed?.();
+    void runDiscover(server.id, { fromCreate: true });
+  }, [autoDiscover, server, onAutoDiscoverConsumed, runDiscover]);
 
   const handleFetchJwks = async () => {
     if (!server) {
@@ -286,6 +401,8 @@ export function ServerEditor({
   };
 
   const isEditing = isCreateMode || mode === 'edit';
+  const isBusy = saving || previewingDiscovery;
+  const showCreateAndDiscover = isCreateMode && !matchingPreview;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -304,7 +421,7 @@ export function ServerEditor({
               {!isCreateMode || onCancelCreate ? (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={isBusy}
                   onClick={handleCancelEdit}
                   className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
                 >
@@ -312,15 +429,44 @@ export function ServerEditor({
                 </button>
               ) : null}
 
-              <button
-                type="submit"
-                form={formId}
-                disabled={saving || (!isCreateMode && !isDirty)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{saving ? 'Saving…' : isCreateMode ? 'Create Server' : 'Save Changes'}</span>
-              </button>
+              {showCreateAndDiscover ? (
+                <>
+                  <button
+                    type="submit"
+                    form={formId}
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{saving ? 'Creating…' : 'Create Server'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void saveServer({ autoDiscover: true })}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{saving ? 'Creating…' : 'Create & Discover'}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="submit"
+                  form={formId}
+                  disabled={isBusy || (!isCreateMode && !isDirty)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {saving ? 'Saving…' : isCreateMode ? 'Create Server' : 'Save Changes'}
+                  </span>
+                </button>
+              )}
             </>
           }
         />
@@ -335,32 +481,6 @@ export function ServerEditor({
           }
           actions={
             <>
-              <button
-                type="button"
-                disabled={discovering}
-                onClick={() => void handleDiscover()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 text-sky-400 ${discovering ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{discovering ? 'Discovering…' : 'Fetch Discovery'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={fetchingJwks}
-                onClick={() => void handleFetchJwks()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50"
-              >
-                <KeyRound
-                  className={`h-3.5 w-3.5 text-emerald-400 ${fetchingJwks ? 'animate-pulse' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{fetchingJwks ? 'Fetching JWKS…' : 'Fetch JWKS'}</span>
-              </button>
-
               <button
                 type="button"
                 onClick={handleEnterEdit}
@@ -398,475 +518,74 @@ export function ServerEditor({
           {successMessage ? <NoticeBanner tone="success">{successMessage}</NoticeBanner> : null}
 
           {isEditing ? (
-            <form id={formId} onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
-              <section className="space-y-5 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor={nameId} className="block text-xs font-medium text-slate-300">
-                      Display name
-                    </label>
-                    <input
-                      id={nameId}
-                      type="text"
-                      required
-                      value={name}
-                      placeholder="e.g. Local Mock IdP or Keycloak Dev"
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        setSuccessMessage(null);
-                      }}
-                      className="mt-1.5 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor={issuerId} className="block text-xs font-medium text-slate-300">
-                      Issuer URL
-                    </label>
-                    <input
-                      id={issuerId}
-                      type="url"
-                      required
-                      value={issuerUrl}
-                      placeholder="http://127.0.0.1:4900"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      onChange={(e) => {
-                        setIssuerUrl(e.target.value);
-                        setSuccessMessage(null);
-                      }}
-                      className="mt-1.5 w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
-                  <div className="flex items-start gap-2.5">
-                    <input
-                      id={tlsId}
-                      type="checkbox"
-                      checked={allowInsecureTls}
-                      aria-describedby={tlsHintId}
-                      onChange={(e) => {
-                        setAllowInsecureTls(e.target.checked);
-                        setSuccessMessage(null);
-                      }}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-amber-500 focus-visible:outline-2 focus-visible:outline-sky-400"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <label
-                        htmlFor={tlsId}
-                        className="flex items-center gap-1.5 text-xs font-medium text-slate-200"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                        <span>Allow insecure / self-signed TLS certificates for this server</span>
-                      </label>
-                      <p id={tlsHintId} className="mt-1 text-xs text-slate-400">
-                        Local development only (e.g. self-signed localhost IdPs). Applied strictly
-                        per request for this server; never disables TLS verification globally.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {!isCreateMode ? (
-                <section
-                  aria-labelledby="endpoint-overrides-heading"
-                  className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/60 p-5"
-                >
-                  <div>
-                    <h2
-                      id="endpoint-overrides-heading"
-                      className="text-xs font-semibold uppercase tracking-wider text-slate-300"
-                    >
-                      Endpoint Overrides
-                    </h2>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Leave blank to use values from OIDC discovery. Enter a URL to override a
-                      specific endpoint.
-                    </p>
-                  </div>
-
-                  <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <caption className="visually-hidden">
-                        Per-server OIDC endpoint URL overrides
-                      </caption>
-                      <thead>
-                        <tr className="border-b border-slate-800 bg-slate-900/70 text-[11px] uppercase tracking-wider text-slate-400">
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Endpoint
-                          </th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Discovered URL
-                          </th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Override URL
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/80">
-                        {editEndpointRows.map((row) => {
-                          const rowError = overrideErrors[row.key];
-                          const overrideInputId = `override-${row.key}`;
-                          return (
-                            <tr key={row.key} className="align-top">
-                              <th
-                                scope="row"
-                                className="px-3 py-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-200"
-                              >
-                                {row.key}
-                              </th>
-                              <td className="max-w-xs px-3 py-2.5">
-                                {row.discoveredUrl ? (
-                                  <span className="block truncate font-mono text-[11px] text-slate-400">
-                                    {row.discoveredUrl}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-600">Not discovered</span>
-                                )}
-                              </td>
-                              <td className="min-w-[18rem] px-3 py-2">
-                                <div className="flex items-center gap-1.5">
-                                  <label htmlFor={overrideInputId} className="visually-hidden">
-                                    Override URL for {row.key}
-                                  </label>
-                                  <input
-                                    id={overrideInputId}
-                                    type="url"
-                                    value={row.overrideUrl}
-                                    placeholder={row.discoveredUrl ?? 'https://...'}
-                                    aria-invalid={rowError ? 'true' : undefined}
-                                    autoCorrect="off"
-                                    autoCapitalize="none"
-                                    spellCheck={false}
-                                    onChange={(e) => {
-                                      const nextVal = e.target.value;
-                                      setOverrideDraft((prev) => ({
-                                        ...prev,
-                                        [row.key]: nextVal,
-                                      }));
-                                      setOverrideErrors((prev) => {
-                                        const copy = { ...prev };
-                                        delete copy[row.key];
-                                        return copy;
-                                      });
-                                      setSuccessMessage(null);
-                                    }}
-                                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                                  />
-                                  {row.overrideUrl.trim().length > 0 ? (
-                                    <button
-                                      type="button"
-                                      aria-label={`Clear override for ${row.key}`}
-                                      title="Clear override"
-                                      onClick={() => {
-                                        setOverrideDraft((prev) => ({ ...prev, [row.key]: '' }));
-                                        setOverrideErrors((prev) => {
-                                          const copy = { ...prev };
-                                          delete copy[row.key];
-                                          return copy;
-                                        });
-                                        setSuccessMessage(null);
-                                      }}
-                                      className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:border-slate-500 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
-                                    >
-                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                    </button>
-                                  ) : null}
-                                </div>
-                                {rowError ? (
-                                  <p className="mt-1 text-[11px] text-rose-400">{rowError}</p>
-                                ) : null}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              ) : null}
-
-              <div className="flex items-center gap-2 font-mono text-xs text-slate-500">
-                <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isCreateMode ? 'Unsaved server draft' : `Server ID: ${server.id}`}</span>
-              </div>
-            </form>
+            <ServerFormView
+              formId={formId}
+              isCreateMode={isCreateMode}
+              serverId={server?.id ?? null}
+              name={name}
+              issuerUrl={issuerUrl}
+              allowInsecureTls={allowInsecureTls}
+              derivedDiscoveryUrl={derivedDiscoveryUrl}
+              endpointRows={editEndpointRows}
+              overrideErrors={overrideErrors}
+              hasActiveDiscovery={activeEditDiscovery !== null}
+              discoveryPreview={discoveryPreview}
+              hasMatchingPreview={matchingPreview}
+              staleState={staleState}
+              saving={saving}
+              previewingDiscovery={previewingDiscovery}
+              onNameChange={(nextName) => {
+                setName(nextName);
+                setSuccessMessage(null);
+              }}
+              onIssuerUrlChange={(nextIssuerUrl) => {
+                setIssuerUrl(nextIssuerUrl);
+                setSuccessMessage(null);
+              }}
+              onAllowInsecureTlsChange={(checked) => {
+                setAllowInsecureTls(checked);
+                setSuccessMessage(null);
+              }}
+              onOverrideChange={(key, nextValue) => {
+                setOverrideDraft((prev) => ({
+                  ...prev,
+                  [key]: nextValue,
+                }));
+                setOverrideErrors((prev) => {
+                  const copy = { ...prev };
+                  delete copy[key];
+                  return copy;
+                });
+                setSuccessMessage(null);
+              }}
+              onClearOverride={(key) => {
+                setOverrideDraft((prev) => ({ ...prev, [key]: '' }));
+                setOverrideErrors((prev) => {
+                  const copy = { ...prev };
+                  delete copy[key];
+                  return copy;
+                });
+                setSuccessMessage(null);
+              }}
+              onPreviewDiscovery={() => void handlePreviewDiscovery()}
+              onSubmit={(event) => void handleSubmit(event)}
+            />
           ) : (
-            <>
-              {/* Overview Card */}
-              <section
-                aria-label="Server overview"
-                className="rounded-xl border border-slate-800 bg-slate-900/50 p-5"
-              >
-                <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="sm:col-span-2">
-                    <dt className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                      Issuer URL
-                    </dt>
-                    <dd className="mt-1.5 flex items-center gap-2">
-                      <span className="min-w-0 truncate font-mono text-xs text-slate-100">
-                        {server.issuerUrl}
-                      </span>
-                      <CopyButton
-                        text={server.issuerUrl}
-                        label="Copy"
-                        ariaLabel="Copy issuer URL"
-                      />
-                    </dd>
-                  </div>
-
-                  <div>
-                    <dt className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                      Discovery
-                    </dt>
-                    <dd className="mt-1.5 text-xs text-slate-200">
-                      {server.discoveryFetchedAt ? (
-                        <span className="font-mono text-[11px] text-slate-300">
-                          {new Date(server.discoveryFetchedAt).toLocaleString()}
-                        </span>
-                      ) : (
-                        <span className="text-slate-500">Not fetched</span>
-                      )}
-                    </dd>
-                  </div>
-
-                  <div>
-                    <dt className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-                      JWKS &amp; TLS
-                    </dt>
-                    <dd className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-[11px] text-slate-300">
-                        {server.jwksFetchedAt
-                          ? `${server.jwksJson?.keys.length ?? 0} ${server.jwksJson?.keys.length === 1 ? 'key' : 'keys'}`
-                          : 'JWKS not fetched'}
-                      </span>
-                      {server.allowInsecureTls ? (
-                        <StatusBadge tone="warning" label="Insecure TLS" />
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
-                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                          <span>Strict TLS</span>
-                        </span>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              {/* Endpoints & Discovery / JWKS Inspection */}
-              <section
-                aria-label="Endpoints and discovery metadata"
-                className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/50 p-5"
-              >
-                <div
-                  role="tablist"
-                  aria-label="Server inspection tabs"
-                  className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-1"
-                >
-                  {(
-                    [
-                      { id: 'endpoints', label: 'Endpoints' },
-                      { id: 'discovery', label: 'Discovery JSON' },
-                      { id: 'jwks', label: 'JWKS JSON' },
-                    ] as const
-                  ).map((tab) => {
-                    const selected = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                          selected
-                            ? 'bg-slate-800 text-slate-100 shadow-sm'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeTab === 'endpoints' ? (
-                  <div
-                    role="tabpanel"
-                    aria-label="OIDC endpoints table"
-                    className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950/70"
-                  >
-                    <table className="w-full border-collapse text-left text-xs">
-                      <caption className="visually-hidden">
-                        Effective OIDC endpoints combining discovered values and per-server
-                        overrides
-                      </caption>
-                      <thead>
-                        <tr className="border-b border-slate-800 bg-slate-900/70 text-[11px] uppercase tracking-wider text-slate-400">
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Endpoint
-                          </th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Source
-                          </th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">
-                            Effective URL
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/80">
-                        {summaryEndpointRows.map((row) => (
-                          <tr key={row.key} className="align-middle">
-                            <th
-                              scope="row"
-                              className="px-3 py-2.5 font-mono text-[11px] font-medium whitespace-nowrap text-slate-200"
-                            >
-                              {row.key}
-                            </th>
-                            <td className="px-3 py-2.5 whitespace-nowrap">
-                              <StatusBadge variant={row.source} />
-                            </td>
-                            <td className="px-3 py-2.5">
-                              {row.effectiveUrl ? (
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="min-w-0 truncate font-mono text-[11px] text-slate-300">
-                                    {row.effectiveUrl}
-                                  </span>
-                                  <CopyButton
-                                    text={row.effectiveUrl}
-                                    label="Copy"
-                                    ariaLabel={`Copy effective URL for ${row.key}`}
-                                  />
-                                </div>
-                              ) : (
-                                <span className="text-slate-500">Not configured</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
-
-                {activeTab === 'discovery' ? (
-                  <div role="tabpanel" aria-label="Raw Discovery JSON">
-                    <JsonViewer
-                      value={server.discoveryJson}
-                      title="OIDC Discovery (.well-known/openid-configuration)"
-                      emptyMessage="No discovery document cached yet. Click Fetch Discovery above."
-                    />
-                  </div>
-                ) : null}
-
-                {activeTab === 'jwks' ? (
-                  <div role="tabpanel" aria-label="Raw JWKS JSON">
-                    <JsonViewer
-                      value={server.jwksJson}
-                      title="JSON Web Key Set (JWKS)"
-                      emptyMessage="No JWKS cached yet. Click Fetch JWKS above."
-                    />
-                  </div>
-                ) : null}
-              </section>
-
-              {/* Child Clients List */}
-              <section aria-labelledby="server-clients-heading" className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2
-                      id="server-clients-heading"
-                      className="text-xs font-semibold uppercase tracking-wider text-slate-300"
-                    >
-                      OAuth Clients
-                    </h2>
-                    <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
-                      {clients.length}
-                    </span>
-                  </div>
-
-                  {onStartCreateClient ? (
-                    <button
-                      type="button"
-                      onClick={onStartCreateClient}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 transition hover:border-slate-500 hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-                      <span>New Client</span>
-                    </button>
-                  ) : null}
-                </div>
-
-                {clients.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 px-6 py-8 text-center">
-                    <p className="text-sm font-medium text-slate-200">No OAuth clients yet</p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Add a public or confidential client to run OIDC experiments against this
-                      server.
-                    </p>
-                    {onStartCreateClient ? (
-                      <button
-                        type="button"
-                        onClick={onStartCreateClient}
-                        className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-sky-400"
-                      >
-                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>New Client</span>
-                      </button>
-                    ) : null}
-                  </div>
-                ) : (
-                  <ul className="grid gap-2.5 sm:grid-cols-2">
-                    {clients.map((client) => {
-                      const expCount = experimentCountsByClientId[client.id] ?? 0;
-                      return (
-                        <li key={client.id}>
-                          <button
-                            type="button"
-                            onClick={() => onSelectClient?.(client.id)}
-                            className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/55 px-4 py-3 text-left transition hover:border-slate-700 hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-sky-400"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <AppWindow
-                                  className="h-4 w-4 shrink-0 text-sky-400"
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate text-sm font-medium text-slate-100">
-                                  {client.name}
-                                </span>
-                                <StatusBadge variant={client.clientSecretStorage} />
-                              </div>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-400">
-                                <span className="truncate">{client.clientId}</span>
-                                <span aria-hidden="true" className="text-slate-600">
-                                  ·
-                                </span>
-                                <span>{client.tokenAuthMethod}</span>
-                                <span aria-hidden="true" className="text-slate-600">
-                                  ·
-                                </span>
-                                <span>
-                                  {expCount} {expCount === 1 ? 'experiment' : 'experiments'}
-                                </span>
-                              </div>
-                            </div>
-                            <ChevronRight
-                              className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-slate-300"
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            </>
+            <ServerSummaryView
+              server={server}
+              clients={clients}
+              experimentCountsByClientId={experimentCountsByClientId}
+              endpointRows={summaryEndpointRows}
+              activeTab={activeTab}
+              discovering={discovering}
+              fetchingJwks={fetchingJwks}
+              onSelectTab={setActiveTab}
+              onDiscover={() => void runDiscover(server.id)}
+              onFetchJwks={() => void handleFetchJwks()}
+              onEnterEdit={handleEnterEdit}
+              onSelectClient={onSelectClient}
+              onStartCreateClient={onStartCreateClient}
+            />
           )}
         </div>
       </div>
