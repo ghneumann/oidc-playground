@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-25
+- **Amended by**: [`007-unified-summary-edit-and-flat-sidebar.md`](./007-unified-summary-edit-and-flat-sidebar.md) (replaces `NewExperimentModal` with full-page creation + ephemeral inline templates, replaces the `Builder | Runs (N)` toggle with unified Summary/Edit + shared `PageHeader`/`ActionMenu`, and flattens the sidebar to a 2-level active-server tree with `ServerSelectorDialog`).
 
 ## Context
 
