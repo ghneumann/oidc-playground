@@ -452,17 +452,32 @@ export function App() {
         }}
       />
 
-      {isExperimentViewActive && selectedServer && selectedClient ? (
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {workspaceError ? (
-            <div className="shrink-0 px-5 pt-4">
-              <NoticeBanner tone="danger" title="Workspace error">
-                {workspaceError}
-              </NoticeBanner>
-            </div>
-          ) : null}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {workspaceError ? (
+          <div className="shrink-0 px-5 pt-4">
+            <NoticeBanner tone="danger" title="Workspace error">
+              {workspaceError}
+            </NoticeBanner>
+          </div>
+        ) : null}
 
-          {creatingExperimentTarget ? (
+        {loadingWorkspace ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
+            Loading workspace…
+          </div>
+        ) : activeView === 'settings' ? (
+          <SettingsView
+            keychainStatus={keychainStatus}
+            onRefreshKeychainStatus={async () => {
+              const next = await api.getKeychainStatus();
+              setKeychainStatus(next);
+            }}
+            onWorkspaceImported={() => loadWorkspace(false)}
+          />
+        ) : activeView === 'jwt_scratchpad' ? (
+          <JwtScratchpadView servers={servers} />
+        ) : isExperimentViewActive && selectedServer && selectedClient ? (
+          creatingExperimentTarget ? (
             <ExperimentWorkspacePanel
               key={`new-experiment-${creatingExperimentTarget.clientId}`}
               server={selectedServer}
@@ -503,19 +518,9 @@ export function App() {
               onExperimentChanged={handleExperimentChanged}
               onExperimentDeleted={handleExperimentDeleted}
             />
-          ) : null}
-        </main>
-      ) : isServerViewActive ? (
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {workspaceError ? (
-            <div className="shrink-0 px-5 pt-4">
-              <NoticeBanner tone="danger" title="Workspace error">
-                {workspaceError}
-              </NoticeBanner>
-            </div>
-          ) : null}
-
-          {isCreatingServer ? (
+          ) : null
+        ) : isServerViewActive ? (
+          isCreatingServer ? (
             <ServerEditor
               key="new-server"
               server={null}
@@ -539,19 +544,9 @@ export function App() {
               onSelectClient={(clientId) => handleSelectClient(selectedServer.id, clientId)}
               onStartCreateClient={() => handleStartCreateClient(selectedServer.id)}
             />
-          ) : null}
-        </main>
-      ) : isClientViewActive ? (
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {workspaceError ? (
-            <div className="shrink-0 px-5 pt-4">
-              <NoticeBanner tone="danger" title="Workspace error">
-                {workspaceError}
-              </NoticeBanner>
-            </div>
-          ) : null}
-
-          {creatingClientForServerId && clientCreatingServer ? (
+          ) : null
+        ) : isClientViewActive ? (
+          creatingClientForServerId && clientCreatingServer ? (
             <ClientEditor
               key={`new-client-${clientCreatingServer.id}`}
               server={clientCreatingServer}
@@ -584,32 +579,9 @@ export function App() {
                 handleStartCreateExperiment(selectedServer.id, selectedClient.id)
               }
             />
-          ) : null}
-        </main>
-      ) : (
-        <main className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-          {workspaceError ? (
-            <NoticeBanner tone="danger" title="Workspace error" className="mb-5">
-              {workspaceError}
-            </NoticeBanner>
-          ) : null}
-
-          {loadingWorkspace ? (
-            <div className="flex h-full items-center justify-center text-sm text-slate-400">
-              Loading workspace…
-            </div>
-          ) : activeView === 'settings' ? (
-            <SettingsView
-              keychainStatus={keychainStatus}
-              onRefreshKeychainStatus={async () => {
-                const next = await api.getKeychainStatus();
-                setKeychainStatus(next);
-              }}
-              onWorkspaceImported={() => loadWorkspace(false)}
-            />
-          ) : activeView === 'jwt_scratchpad' ? (
-            <JwtScratchpadView servers={servers} />
-          ) : (
+          ) : null
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <div className="mx-auto mt-12 max-w-xl">
               <EmptyState
                 icon={<ServerIcon className="h-5 w-5 text-sky-400" aria-hidden="true" />}
@@ -627,9 +599,9 @@ export function App() {
                 }
               />
             </div>
-          )}
-        </main>
-      )}
+          </div>
+        )}
+      </main>
 
       <ServerSelectorDialog
         open={serverSelectorOpen}
