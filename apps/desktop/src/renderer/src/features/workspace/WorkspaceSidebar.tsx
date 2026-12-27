@@ -455,9 +455,12 @@ export function WorkspaceSidebar({
               </section>
             ) : null}
           </div>
+        </nav>
 
-          <div className="my-1 h-px w-6 bg-slate-800" aria-hidden="true" />
-
+        <nav
+          aria-label="Workspace tools"
+          className="flex w-full shrink-0 flex-col items-center gap-1.5 border-t border-slate-800 bg-slate-950/90 py-2.5"
+        >
           <button
             type="button"
             aria-label="JWT Scratchpad"
@@ -688,7 +691,12 @@ export function WorkspaceSidebar({
               : 'text-slate-300 hover:bg-slate-900 hover:text-slate-100'
           }`}
         >
-          <KeySquare className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+          <KeySquare
+            className={`h-3.5 w-3.5 shrink-0 ${
+              activeView === 'jwt_scratchpad' ? 'text-sky-400' : 'text-slate-400'
+            }`}
+            aria-hidden="true"
+          />
           <span>JWT Scratchpad</span>
         </button>
 
@@ -702,7 +710,12 @@ export function WorkspaceSidebar({
               : 'text-slate-300 hover:bg-slate-900 hover:text-slate-100'
           }`}
         >
-          <Settings className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+          <Settings
+            className={`h-3.5 w-3.5 shrink-0 ${
+              activeView === 'settings' ? 'text-sky-400' : 'text-slate-400'
+            }`}
+            aria-hidden="true"
+          />
           <span>Settings / Export-Import</span>
         </button>
       </nav>
