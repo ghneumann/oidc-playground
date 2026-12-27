@@ -9,7 +9,8 @@ import type {
   Server,
   StepType,
 } from '@oidc-playground/shared';
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { api, getErrorMessage } from '../../lib/api.js';
 import type { RunInspectionTarget } from '../inspector/step-inspector-utils.js';
@@ -19,7 +20,9 @@ import { ExperimentBuilderView } from './ExperimentBuilderView.js';
 import { ExperimentHeader, type ExperimentViewMode } from './ExperimentHeader.js';
 import {
   type RunLaunchKind,
+  type StarterTemplateId,
   applyAuthorizeOpenModeToSteps,
+  applyStarterTemplate,
   areExperimentDraftsEqual,
   createBrowserUuid,
   createDefaultExperimentStep,
@@ -31,58 +34,166 @@ import {
   validateExperimentDraft,
 } from './step-utils.js';
 
+export interface ExecuteExperimentLaunchInput {
+  isCreateMode: boolean;
+  existingExperiment: Experiment | null;
+  steps: ExperimentStep[];
+  launchKind: RunLaunchKind;
+  needsPersist: (targetSteps: ExperimentStep[]) => boolean;
+  persistDraft: (targetSteps: ExperimentStep[]) => Promise<Experiment>;
+  onExperimentCreated: (
+    experiment: Experiment,
+    options?: { autoLaunchKind?: RunLaunchKind },
+  ) => void;
+  onBeforeStartRun: (experiment: Experiment) => void;
+  startRun: (args: { experimentId: string; executionMode: ExecutionMode }) => Promise<Run>;
+  onRunStarted: (run: Run) => void;
+  onRunsChanged: () => void | Promise<void>;
+}
+
+export type ExecuteExperimentLaunchResult =
+  | { handedOff: true; experiment: Experiment }
+  | { handedOff: false; experiment: Experiment; run: Run };
+
+export async function executeExperimentLaunch(
+  input: ExecuteExperimentLaunchInput,
+): Promise<ExecuteExperimentLaunchResult> {
+  const {
+    isCreateMode,
+    existingExperiment,
+    steps,
+    launchKind,
+    needsPersist,
+    persistDraft,
+    onExperimentCreated,
+    onBeforeStartRun,
+    startRun,
+    onRunStarted,
+    onRunsChanged,
+  } = input;
+
+  let targetSteps = steps;
+  let forcedOpenMode: AuthorizeOpenMode | null = null;
+  if (launchKind === 'browser') {
+    forcedOpenMode = 'system_browser';
+  } else if (launchKind === 'copy_url') {
+    forcedOpenMode = 'copy_url';
+  }
+
+  if (forcedOpenMode !== null) {
+    targetSteps = applyAuthorizeOpenModeToSteps(steps, forcedOpenMode);
+  }
+
+  if (isCreateMode) {
+    const created = await persistDraft(targetSteps);
+    onExperimentCreated(created, { autoLaunchKind: launchKind });
+    return { handedOff: true, experiment: created };
+  }
+
+  const activeExperiment =
+    existingExperiment === null || needsPersist(targetSteps)
+      ? await persistDraft(targetSteps)
+      : existingExperiment;
+
+  const executionMode: ExecutionMode = launchKind === 'step_by_step' ? 'step_by_step' : 'auto';
+
+  onBeforeStartRun(activeExperiment);
+
+  const startedRun = await startRun({
+    experimentId: activeExperiment.id,
+    executionMode,
+  });
+
+  onRunStarted(startedRun);
+  await onRunsChanged();
+
+  return { handedOff: false, experiment: activeExperiment, run: startedRun };
+}
+
 export interface ExperimentWorkspacePanelProps {
   server: Server;
   client: ClientDTO;
-  experiment: Experiment;
+  experiment: Experiment | null;
+  defaultName?: string;
   runs: RunSummary[];
   selectedRun: Run | null;
   selectedStepId: RunInspectionTarget;
   initialMode?: ExperimentViewMode;
+  pendingLaunchKind?: RunLaunchKind | null;
+  onPendingLaunchConsumed?: () => void;
+  onSelectServer?: () => void;
+  onSelectClient?: () => void;
   onSelectRun: (runId: string | null, liveRun?: Run) => void;
   onSelectStep: (stepId: RunInspectionTarget) => void;
   onRunsChanged: () => void | Promise<void>;
-  onExperimentCreated: (experiment: Experiment) => void;
+  onExperimentCreated: (
+    experiment: Experiment,
+    options?: { autoLaunchKind?: RunLaunchKind },
+  ) => void;
   onExperimentChanged: (experiment: Experiment) => void;
   onExperimentDeleted: (experimentId: string) => void;
+  onCancelCreate?: () => void;
 }
 
 export function ExperimentWorkspacePanel({
   server,
   client,
   experiment,
+  defaultName = 'New Experiment',
   runs,
   selectedRun,
   selectedStepId,
-  initialMode = 'builder',
+  initialMode = 'summary',
+  pendingLaunchKind = null,
+  onPendingLaunchConsumed,
+  onSelectServer,
+  onSelectClient,
   onSelectRun,
   onSelectStep,
   onRunsChanged,
   onExperimentCreated,
   onExperimentChanged,
   onExperimentDeleted,
+  onCancelCreate,
 }: ExperimentWorkspacePanelProps) {
-  const [mode, setMode] = useState<ExperimentViewMode>(initialMode);
-  const [name, setName] = useState(experiment.name);
-  const [description, setDescription] = useState(experiment.description);
+  const isCreateMode = experiment === null;
+
+  const [mode, setMode] = useState<ExperimentViewMode>(isCreateMode ? 'edit' : initialMode);
+  const [name, setName] = useState(experiment?.name ?? defaultName);
+  const [description, setDescription] = useState(experiment?.description ?? '');
   const [defaultExecutionMode, setDefaultExecutionMode] = useState<ExecutionMode>(
-    experiment.defaultExecutionMode,
+    experiment?.defaultExecutionMode ?? 'auto',
   );
-  const [steps, setSteps] = useState<ExperimentStep[]>(() => structuredClone(experiment.steps));
+  const [steps, setSteps] = useState<ExperimentStep[]>(() =>
+    experiment ? structuredClone(experiment.steps) : [],
+  );
   const [expandedStepIds, setExpandedStepIds] = useState<Record<string, boolean>>({});
 
   const [saving, setSaving] = useState(false);
   const [duplicating, setDuplicating] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [launchingMode, setLaunchingMode] = useState<RunLaunchKind | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const formId = useId();
   const startingExperimentIdRef = useRef<string | null>(null);
   const preLaunchRunIdRef = useRef<string | null>(null);
   const autoSelectedRunIdRef = useRef<string | null>(null);
+  const consumedPendingLaunchRef = useRef(false);
+  const handleLaunchRunRef = useRef<(launchKind: RunLaunchKind) => Promise<void>>(async () => {});
 
   useEffect(() => {
+    if (!experiment) {
+      setMode('edit');
+      setName(defaultName);
+      setDescription('');
+      setDefaultExecutionMode('auto');
+      setSteps([]);
+      setExpandedStepIds({});
+      return;
+    }
     setName(experiment.name);
     setDescription(experiment.description);
     setDefaultExecutionMode(experiment.defaultExecutionMode);
@@ -96,9 +207,12 @@ export function ExperimentWorkspacePanel({
       }
       return next;
     });
-  }, [experiment]);
+  }, [experiment, defaultName]);
 
   useEffect(() => {
+    if (!experiment) {
+      return;
+    }
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = api.onRunUpdated(({ run }) => {
@@ -120,18 +234,19 @@ export function ExperimentWorkspacePanel({
     return () => {
       unsubscribe?.();
     };
-  }, [experiment.id, onSelectRun, onSelectStep]);
+  }, [experiment, onSelectRun, onSelectStep]);
 
-  const isDirty = useMemo(
-    () =>
-      !areExperimentDraftsEqual(experiment, {
-        name,
-        description,
-        defaultExecutionMode,
-        steps,
-      }),
-    [experiment, name, description, defaultExecutionMode, steps],
-  );
+  const isDirty = useMemo(() => {
+    if (!experiment) {
+      return true;
+    }
+    return !areExperimentDraftsEqual(experiment, {
+      name,
+      description,
+      defaultExecutionMode,
+      steps,
+    });
+  }, [experiment, name, description, defaultExecutionMode, steps]);
 
   const buildNormalizedSteps = (sourceSteps: readonly ExperimentStep[]): ExperimentStep[] =>
     sourceSteps.map((step, index) => ({
@@ -149,6 +264,17 @@ export function ExperimentWorkspacePanel({
     }
 
     const normalizedSteps = buildNormalizedSteps(rawSteps);
+
+    if (!experiment) {
+      return api.createExperiment({
+        clientId: client.id,
+        name: name.trim(),
+        description: description.trim(),
+        defaultExecutionMode,
+        steps: normalizedSteps,
+      });
+    }
+
     const updated = await api.updateExperiment(experiment.id, {
       name: name.trim(),
       description: description.trim(),
@@ -163,22 +289,10 @@ export function ExperimentWorkspacePanel({
     return updated;
   };
 
-  const handleSave = async (event: FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await persistExperimentDraft();
-      setNotice('Experiment saved.');
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setSaving(false);
+  const resetDraftFromExperiment = () => {
+    if (!experiment) {
+      return;
     }
-  };
-
-  const handleDiscardChanges = () => {
     setName(experiment.name);
     setDescription(experiment.description);
     setDefaultExecutionMode(experiment.defaultExecutionMode);
@@ -187,7 +301,43 @@ export function ExperimentWorkspacePanel({
     setNotice(null);
   };
 
+  const handleEnterEdit = () => {
+    resetDraftFromExperiment();
+    setMode('edit');
+  };
+
+  const handleCancelEdit = () => {
+    if (isCreateMode) {
+      onCancelCreate?.();
+      return;
+    }
+    resetDraftFromExperiment();
+    setMode('summary');
+  };
+
+  const handleSave = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await persistExperimentDraft();
+      if (isCreateMode) {
+        onExperimentCreated(saved);
+        return;
+      }
+      setMode('summary');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDuplicateExperiment = async () => {
+    if (!experiment) {
+      return;
+    }
     setDuplicating(true);
     setError(null);
     setNotice(null);
@@ -202,16 +352,30 @@ export function ExperimentWorkspacePanel({
   };
 
   const handleDeleteExperiment = async () => {
+    if (!experiment) {
+      return;
+    }
     setDeleting(true);
     setError(null);
     try {
       await api.deleteExperiment(experiment.id);
+      setConfirmDeleteOpen(false);
       onExperimentDeleted(experiment.id);
     } catch (err) {
       setError(getErrorMessage(err));
+      setConfirmDeleteOpen(false);
     } finally {
       setDeleting(false);
     }
+  };
+
+  const handleApplyTemplate = (templateId: StarterTemplateId) => {
+    const generated = applyStarterTemplate(templateId, {
+      defaultScopes: client.defaultScopes,
+    });
+    setSteps(generated);
+    setExpandedStepIds({});
+    setNotice(null);
   };
 
   const handleAddStep = (type: StepType) => {
@@ -243,6 +407,12 @@ export function ExperimentWorkspacePanel({
     setNotice(null);
   };
 
+  const handleClearSteps = () => {
+    setSteps([]);
+    setExpandedStepIds({});
+    setNotice(null);
+  };
+
   const handleUpdateStep = (index: number, updater: (step: ExperimentStep) => ExperimentStep) => {
     setSteps((prev) => prev.map((step, idx) => (idx === index ? updater(step) : step)));
     setNotice(null);
@@ -266,46 +436,35 @@ export function ExperimentWorkspacePanel({
     setNotice(null);
 
     try {
-      let targetSteps = steps;
-      let forcedOpenMode: AuthorizeOpenMode | null = null;
-      if (launchKind === 'browser') {
-        forcedOpenMode = 'system_browser';
-      } else if (launchKind === 'copy_url') {
-        forcedOpenMode = 'copy_url';
-      }
-
-      if (forcedOpenMode !== null) {
-        targetSteps = applyAuthorizeOpenModeToSteps(steps, forcedOpenMode);
-      }
-
-      const needsSave =
-        isDirty ||
-        JSON.stringify(buildNormalizedSteps(targetSteps)) !== JSON.stringify(experiment.steps);
-
-      if (needsSave) {
-        await persistExperimentDraft(targetSteps);
-      }
-
-      const executionMode: ExecutionMode = launchKind === 'step_by_step' ? 'step_by_step' : 'auto';
-
-      startingExperimentIdRef.current = experiment.id;
-      preLaunchRunIdRef.current = selectedRun?.id ?? null;
-      autoSelectedRunIdRef.current = null;
-
-      // Immediately transition to Runs mode so the user sees the live Run & waiting_callback banner.
-      setMode('runs');
-
-      const startedRun = await api.startRun({
-        experimentId: experiment.id,
-        executionMode,
+      await executeExperimentLaunch({
+        isCreateMode,
+        existingExperiment: experiment,
+        steps,
+        launchKind,
+        needsPersist: (targetSteps) =>
+          isDirty ||
+          experiment === null ||
+          JSON.stringify(buildNormalizedSteps(targetSteps)) !== JSON.stringify(experiment.steps),
+        persistDraft: persistExperimentDraft,
+        onExperimentCreated,
+        onBeforeStartRun: (activeExperiment) => {
+          startingExperimentIdRef.current = activeExperiment.id;
+          preLaunchRunIdRef.current = selectedRun?.id ?? null;
+          autoSelectedRunIdRef.current = null;
+          // Transition to Summary (Runs) mode before awaiting startRun so live
+          // waiting_callback banners and Pause controls stay immediately accessible.
+          setMode('summary');
+        },
+        startRun: (args) => api.startRun(args),
+        onRunStarted: (startedRun) => {
+          onSelectRun(startedRun.id, startedRun);
+          if (autoSelectedRunIdRef.current !== startedRun.id) {
+            autoSelectedRunIdRef.current = startedRun.id;
+            onSelectStep(getDefaultSelectedTarget(startedRun));
+          }
+        },
+        onRunsChanged,
       });
-
-      onSelectRun(startedRun.id, startedRun);
-      if (autoSelectedRunIdRef.current !== startedRun.id) {
-        autoSelectedRunIdRef.current = startedRun.id;
-        onSelectStep(getDefaultSelectedTarget(startedRun));
-      }
-      await onRunsChanged();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -315,43 +474,55 @@ export function ExperimentWorkspacePanel({
     }
   };
 
+  handleLaunchRunRef.current = handleLaunchRun;
+
+  useEffect(() => {
+    if (isCreateMode || !experiment || !pendingLaunchKind || consumedPendingLaunchRef.current) {
+      return;
+    }
+    consumedPendingLaunchRef.current = true;
+    onPendingLaunchConsumed?.();
+    void handleLaunchRunRef.current(pendingLaunchKind);
+  }, [isCreateMode, experiment, pendingLaunchKind, onPendingLaunchConsumed]);
+
   const isLaunching = launchingMode !== null;
-  const hasActiveRun =
-    selectedRun?.status === 'running' ||
-    selectedRun?.status === 'waiting_callback' ||
-    runs.some((summary) => summary.status === 'running' || summary.status === 'waiting_callback');
+  const isEditing = isCreateMode || mode === 'edit';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ExperimentHeader
         server={server}
         client={client}
-        experimentName={name.trim() || experiment.name}
+        experimentName={isEditing ? name.trim() || defaultName : (experiment?.name ?? defaultName)}
         defaultExecutionMode={defaultExecutionMode}
-        mode={mode}
-        runCount={runs.length}
-        hasActiveRun={hasActiveRun}
+        mode={isEditing ? 'edit' : 'summary'}
+        isCreateMode={isCreateMode}
+        formId={formId}
         isDirty={isDirty}
+        saving={saving}
+        duplicating={duplicating}
+        deleting={deleting}
         launchingMode={launchingMode}
-        disabled={saving || deleting}
-        onModeChange={setMode}
+        onSelectServer={onSelectServer}
+        onSelectClient={onSelectClient}
+        onEnterEdit={handleEnterEdit}
+        onCancelEdit={handleCancelEdit}
+        onSaveAndRun={() => void handleLaunchRun(getPrimaryRunAction(defaultExecutionMode))}
         onLaunchRun={(kind) => void handleLaunchRun(kind)}
+        onDuplicateExperiment={() => void handleDuplicateExperiment()}
+        onRequestDeleteExperiment={() => setConfirmDeleteOpen(true)}
       />
 
-      {mode === 'builder' ? (
+      {isEditing ? (
         <ExperimentBuilderView
+          formId={formId}
           client={client}
-          experiment={experiment}
           name={name}
           description={description}
           defaultExecutionMode={defaultExecutionMode}
           steps={steps}
           expandedStepIds={expandedStepIds}
-          isDirty={isDirty}
-          saving={saving}
-          duplicating={duplicating}
-          deleting={deleting}
-          busy={isLaunching}
+          busy={isLaunching || saving}
           error={error}
           notice={notice}
           onNameChange={(value) => {
@@ -367,22 +538,21 @@ export function ExperimentWorkspacePanel({
             setNotice(null);
           }}
           onSave={(event) => void handleSave(event)}
-          onDiscard={handleDiscardChanges}
-          onDuplicateExperiment={() => void handleDuplicateExperiment()}
-          onDeleteExperiment={handleDeleteExperiment}
+          onApplyTemplate={handleApplyTemplate}
           onAddStep={handleAddStep}
           onMoveStep={handleMoveStep}
           onDuplicateStep={handleDuplicateStep}
           onRemoveStep={handleRemoveStep}
+          onClearSteps={handleClearSteps}
           onUpdateStep={handleUpdateStep}
           onToggleStepExpanded={handleToggleStepExpanded}
           onSetAllStepsExpanded={handleSetAllStepsExpanded}
         />
-      ) : (
+      ) : experiment ? (
         <>
           {error ? (
             <div className="shrink-0 border-b border-slate-800 bg-slate-950/70 px-5 py-3">
-              <NoticeBanner tone="danger" title="Run launch error">
+              <NoticeBanner tone="danger" title="Experiment error">
                 {error}
               </NoticeBanner>
             </div>
@@ -399,9 +569,27 @@ export function ExperimentWorkspacePanel({
             onSelectStep={onSelectStep}
             onRunsChanged={onRunsChanged}
             onRunAgain={() => void handleLaunchRun(getPrimaryRunAction(defaultExecutionMode))}
+            onEditExperiment={handleEnterEdit}
           />
         </>
-      )}
+      ) : null}
+
+      {experiment ? (
+        <ConfirmModal
+          open={confirmDeleteOpen}
+          title="Delete experiment?"
+          description={
+            <>
+              Delete experiment <strong className="text-slate-100">{experiment.name}</strong> and
+              all of its recorded runs? This action cannot be undone.
+            </>
+          }
+          confirmLabel="Delete Experiment"
+          busy={deleting}
+          onConfirm={handleDeleteExperiment}
+          onCancel={() => setConfirmDeleteOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

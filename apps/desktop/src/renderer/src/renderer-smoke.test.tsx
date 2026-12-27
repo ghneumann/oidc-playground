@@ -6,13 +6,13 @@ import { ConfirmModal } from './components/ConfirmModal.js';
 import { EmptyState } from './components/EmptyState.js';
 import { JsonViewer } from './components/JsonViewer.js';
 import { StatusBadge } from './components/StatusBadge.js';
-import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
+import { ClientEditor, shouldResetClientDraft } from './features/clients/index.js';
+import { ExperimentWorkspacePanel } from './features/experiments/index.js';
 import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index.js';
 import { RunTimelinePanel } from './features/runs/index.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
-import { WorkspaceSidebar } from './features/workspace/index.js';
+import { ServerSelectorDialog, WorkspaceSidebar } from './features/workspace/index.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -73,7 +73,7 @@ const KEYCHAIN_UNAVAILABLE: KeychainStatus = {
 describe('renderer UI smoke rendering', () => {
   it('renders App shell without Node or Electron runtime calls', () => {
     const html = renderToStaticMarkup(<App />);
-    expect(html).toContain('OIDC Playground');
+    expect(html).toContain('Switch active server');
     expect(html).toContain('JWT Scratchpad');
     expect(html).toContain('Settings / Export-Import');
     expect(html).toContain('Collapse sidebar');
@@ -116,13 +116,12 @@ describe('renderer UI smoke rendering', () => {
     expect(openModalHtml).toContain('Delete server?');
   });
 
-  it('renders WorkspaceSidebar in both expanded tree and collapsed icon rail states', () => {
+  it('renders WorkspaceSidebar with active server switcher, 2-level tree, and ServerSelectorDialog', () => {
     const expandedHtml = renderToStaticMarkup(
       <WorkspaceSidebar
         servers={[SAMPLE_SERVER]}
         clients={[SAMPLE_CLIENT]}
         experiments={[SAMPLE_EXPERIMENT]}
-        keychainStatus={KEYCHAIN_UNAVAILABLE}
         activeView="server"
         selectedServerId={SAMPLE_SERVER.id}
         selectedClientId={null}
@@ -131,6 +130,7 @@ describe('renderer UI smoke rendering', () => {
         creatingClientForServerId={null}
         collapsed={false}
         onToggleCollapsed={vi.fn()}
+        onOpenServerSelector={vi.fn()}
         onSelectServer={vi.fn()}
         onSelectClient={vi.fn()}
         onSelectExperiment={vi.fn()}
@@ -142,17 +142,36 @@ describe('renderer UI smoke rendering', () => {
     );
     expect(expandedHtml).toContain('data-collapsed="false"');
     expect(expandedHtml).toContain('Collapse sidebar');
+    expect(expandedHtml).toContain('Switch active server');
+    expect(expandedHtml).toContain('Overview');
+    expect(expandedHtml).toContain('Filter clients and experiments');
     expect(expandedHtml).toContain('Local Mock IdP');
     expect(expandedHtml).toContain('Confidential Client');
     expect(expandedHtml).toContain('Auth Code + PKCE');
-    expect(expandedHtml).toContain('Keyring Unavailable');
+    expect(expandedHtml).not.toContain('Keyring Unavailable');
+
+    const selectorHtml = renderToStaticMarkup(
+      <ServerSelectorDialog
+        open={true}
+        servers={[SAMPLE_SERVER]}
+        activeServerId={SAMPLE_SERVER.id}
+        clientCountsByServerId={{ [SAMPLE_SERVER.id]: 1 }}
+        onSelectServer={vi.fn()}
+        onStartCreateServer={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(selectorHtml).toContain('<dialog');
+    expect(selectorHtml).toContain('Select Server');
+    expect(selectorHtml).toContain('Local Mock IdP');
+    expect(selectorHtml).toContain('1 client');
+    expect(selectorHtml).toContain('New Server');
 
     const collapsedHtml = renderToStaticMarkup(
       <WorkspaceSidebar
         servers={[SAMPLE_SERVER]}
         clients={[SAMPLE_CLIENT]}
         experiments={[SAMPLE_EXPERIMENT]}
-        keychainStatus={KEYCHAIN_UNAVAILABLE}
         activeView="experiment"
         selectedServerId={SAMPLE_SERVER.id}
         selectedClientId={SAMPLE_CLIENT.id}
@@ -161,6 +180,7 @@ describe('renderer UI smoke rendering', () => {
         creatingClientForServerId={null}
         collapsed={true}
         onToggleCollapsed={vi.fn()}
+        onOpenServerSelector={vi.fn()}
         onSelectServer={vi.fn()}
         onSelectClient={vi.fn()}
         onSelectExperiment={vi.fn()}
@@ -172,48 +192,106 @@ describe('renderer UI smoke rendering', () => {
     );
     expect(collapsedHtml).toContain('data-collapsed="true"');
     expect(collapsedHtml).toContain('Expand sidebar');
+    expect(collapsedHtml).toContain('Switch server (Local Mock IdP)');
+    expect(collapsedHtml).toContain('Server Overview');
+    expect(collapsedHtml).toContain('Browse clients and experiments');
     expect(collapsedHtml).toContain('JWT Scratchpad');
     expect(collapsedHtml).toContain('Settings / Export-Import');
-    expect(collapsedHtml).not.toContain('Filter workspace');
+    expect(collapsedHtml).not.toContain('Expand workspace tree');
   });
 
-  it('renders ServerEditor endpoints table and discovery controls', () => {
-    const html = renderToStaticMarkup(
+  it('renders ServerEditor summary and edit modes cleanly', () => {
+    const summaryHtml = renderToStaticMarkup(
       <ServerEditor
         server={SAMPLE_SERVER}
-        clientCount={1}
+        clients={[SAMPLE_CLIENT]}
+        experimentCountsByClientId={{ [SAMPLE_CLIENT.id]: 2 }}
+        onCreated={vi.fn()}
+        onUpdated={vi.fn()}
+        onDeleted={vi.fn()}
+        onSelectClient={vi.fn()}
+        onStartCreateClient={vi.fn()}
+      />,
+    );
+    expect(summaryHtml).toContain('Fetch Discovery');
+    expect(summaryHtml).toContain('Fetch JWKS');
+    expect(summaryHtml).toContain('Edit');
+    expect(summaryHtml).toContain('Server actions');
+    expect(summaryHtml).toContain('Confidential Client');
+    expect(summaryHtml).toContain('2 experiments');
+    expect(summaryHtml).toContain('authorization_endpoint');
+    expect(summaryHtml).toContain('Discovered');
+    expect(summaryHtml).toContain('Overridden');
+    expect(summaryHtml).toContain('Missing');
+    expect(summaryHtml).not.toContain('Save Changes');
+
+    const editHtml = renderToStaticMarkup(
+      <ServerEditor
+        server={SAMPLE_SERVER}
+        initialMode="edit"
         onCreated={vi.fn()}
         onUpdated={vi.fn()}
         onDeleted={vi.fn()}
       />,
     );
-    expect(html).toContain('Fetch Discovery');
-    expect(html).toContain('Fetch JWKS');
-    expect(html).toContain('authorization_endpoint');
-    expect(html).toContain('Discovered');
-    expect(html).toContain('Overridden');
-    expect(html).toContain('Missing');
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save Changes');
+    expect(editHtml).toContain('Endpoint Overrides');
+    expect(editHtml).not.toContain('Fetch Discovery');
   });
 
-  it('renders ClientEditor with Reveal Secret control and secret isolation', () => {
-    const html = renderToStaticMarkup(
+  it('renders ClientEditor summary and edit modes with secret isolation', () => {
+    const summaryHtml = renderToStaticMarkup(
       <ClientEditor
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
-        experimentCount={1}
+        experiments={[SAMPLE_EXPERIMENT]}
+        keychainStatus={KEYCHAIN_UNAVAILABLE}
+        onCreated={vi.fn()}
+        onUpdated={vi.fn()}
+        onDeleted={vi.fn()}
+        onSelectServer={vi.fn()}
+        onSelectExperiment={vi.fn()}
+        onStartCreateExperiment={vi.fn()}
+      />,
+    );
+    expect(summaryHtml).toContain('Local Mock IdP');
+    expect(summaryHtml).toContain('Reveal Secret');
+    expect(summaryHtml).toContain('Keychain');
+    expect(summaryHtml).toContain('client_secret_basic');
+    expect(summaryHtml).toContain('Auth Code + PKCE');
+    expect(summaryHtml).toContain('Edit');
+    expect(summaryHtml).toContain('Client actions');
+    expect(summaryHtml).not.toContain('Save Changes');
+
+    const editHtml = renderToStaticMarkup(
+      <ClientEditor
+        server={SAMPLE_SERVER}
+        client={SAMPLE_CLIENT}
+        initialMode="edit"
         keychainStatus={KEYCHAIN_UNAVAILABLE}
         onCreated={vi.fn()}
         onUpdated={vi.fn()}
         onDeleted={vi.fn()}
       />,
     );
-    expect(html).toContain('Reveal Secret');
-    expect(html).toContain('Clear Secret');
-    expect(html).toContain('Keychain');
-    expect(html).toContain('client_secret_basic');
+    expect(editHtml).toContain('Editing');
+    expect(editHtml).toContain('Cancel');
+    expect(editHtml).toContain('Save Changes');
+    expect(editHtml).toContain('Clear Secret');
+    expect(editHtml).toContain('client_secret_basic');
   });
 
-  it('renders sequential Experiment, NewExperimentModal, 3-column Runs, Inspector, and Settings cleanly', () => {
+  it('preserves unsaved ClientEditor draft fields when updating the same client in edit mode', () => {
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, SAMPLE_CLIENT.id)).toBe(false);
+    expect(shouldResetClientDraft('summary', SAMPLE_CLIENT.id, SAMPLE_CLIENT.id)).toBe(true);
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, 'other-client-id')).toBe(true);
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, null)).toBe(true);
+    expect(shouldResetClientDraft('edit', null, SAMPLE_CLIENT.id)).toBe(true);
+  });
+
+  it('renders full-page Experiment creation, 3-column Runs, Inspector, and Settings cleanly', () => {
     const settingsHtml = renderToStaticMarkup(
       <SettingsView
         keychainStatus={KEYCHAIN_UNAVAILABLE}
@@ -226,21 +304,30 @@ describe('renderer UI smoke rendering', () => {
     expect(settingsHtml).toContain('Export JSON');
     expect(settingsHtml).toContain('Import Workspace');
 
-    const modalHtml = renderToStaticMarkup(
-      <NewExperimentModal
-        open={true}
+    const expCreateHtml = renderToStaticMarkup(
+      <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
+        experiment={null}
         defaultName="New Experiment"
-        onCreated={vi.fn()}
-        onCancel={vi.fn()}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
+        onExperimentChanged={vi.fn()}
+        onExperimentDeleted={vi.fn()}
+        onCancelCreate={vi.fn()}
       />,
     );
-    expect(modalHtml).toContain('Auth Code + PKCE');
-    expect(modalHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
-    expect(modalHtml).toContain('Blank Experiment');
+    expect(expCreateHtml).toContain('Auth Code + PKCE');
+    expect(expCreateHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
+    expect(expCreateHtml).toContain('Create Experiment');
+    expect(expCreateHtml).toContain('Create &amp; Run');
 
-    const expBuilderHtml = renderToStaticMarkup(
+    const expSummaryHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
@@ -248,7 +335,6 @@ describe('renderer UI smoke rendering', () => {
         runs={[]}
         selectedRun={null}
         selectedStepId={null}
-        initialMode="builder"
         onSelectRun={vi.fn()}
         onSelectStep={vi.fn()}
         onRunsChanged={vi.fn()}
@@ -257,11 +343,12 @@ describe('renderer UI smoke rendering', () => {
         onExperimentDeleted={vi.fn()}
       />,
     );
-    expect(expBuilderHtml).toContain('Auth Code + PKCE');
-    expect(expBuilderHtml).toContain('Builder');
-    expect(expBuilderHtml).toContain('Runs');
-    expect(expBuilderHtml).not.toContain('data-slot');
-    expect(expBuilderHtml).not.toContain('Starter Templates');
+    expect(expSummaryHtml).toContain('Auth Code + PKCE');
+    expect(expSummaryHtml).toContain('Edit');
+    expect(expSummaryHtml).toContain('Experiment actions');
+    expect(expSummaryHtml).toContain('Start First Run');
+    expect(expSummaryHtml).not.toContain('data-slot');
+    expect(expSummaryHtml).not.toContain('Starter Templates');
 
     const runsHtml = renderToStaticMarkup(
       <RunTimelinePanel

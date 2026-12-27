@@ -278,22 +278,23 @@ All renderer ↔ main communication passes through a strictly typed `IpcContract
 
 ---
 
-## 9. Desktop UI Layout (Sequential Modes & 3-Column Run Debugger)
+## 9. Desktop UI Layout (Unified Summary/Edit, 2-Level Sidebar & 3-Column Run Debugger)
 
-See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-and-run-ux.md) for the accepted UX rationale.
+See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-and-run-ux.md) and [`docs/decisions/007-unified-summary-edit-and-flat-sidebar.md`](./decisions/007-unified-summary-edit-and-flat-sidebar.md) for the accepted UX rationale.
 
-1. **Collapsible Left Sidebar (`features/workspace`)**:
-   - Collapsible tree: **Servers → Clients → Experiments** with `+` quick-add buttons and search filter.
-   - Explicit collapse/expand toggle (persisted in `localStorage`) to free ~260px when debugging Runs.
-   - Clicking **`+ New Experiment`** opens **`NewExperimentModal`** (name + 3 starter template cards: *Auth Code + PKCE*, *Full OIDC + Refresh*, *Blank*); starter templates never appear inside the Experiment editor afterward.
-   - Pinned **JWT Scratchpad** and **Settings / Export-Import** links.
-2. **Server & Client Views (`features/servers`, `features/clients`, `features/settings`)**:
-   - **Server view**: Issuer URL, "Fetch Discovery", discovered vs. overridden endpoints table, `allowInsecureTls` toggle, Discovery & JWKS JSON tabs.
-   - **Client view**: `client_id`, secret input (with keychain badge, reveal/clear, and explicit plaintext fallback prompt if keyring unavailable), `tokenAuthMethod`, `redirect_uri`, default scopes.
-3. **Experiment Header & Sequential Modes (`features/experiments`, `features/runs`, `features/inspector`)**:
-   - **Minimal fixed header**: Experiment name, segmented **`Builder | Runs (N)`** toggle, and primary **`Run ▾`** split button (`Run All (Browser)`, `Run & Copy URL (Incognito)`, `Run Step-by-Step`) that auto-saves dirty Builder edits and switches directly to **`Runs`** focused on the live Run.
-   - **`Builder` mode (full-width)**: dedicated exclusively to pipeline authoring — ordered **collapsible Step Cards** showing a 1-line summary when collapsed and expanding on click to edit config, `ValueSource` (`from_context`/`literal`/`omit`), and negative-testing overrides; **`+ Add Step ▾`** dropdown (`AddStepDropdown`) with step icons and descriptions; clean Save/Discard dirty-state controls, Duplicate (`onExperimentCreated`), and Delete.
-   - **`Runs` mode (3-column Master-Detail)**:
+1. **Active-Server Scoped Sidebar & `ServerSelectorDialog` (`features/workspace`)**:
+   - Full-width `h-14` top server switcher opens a searchable **`ServerSelectorDialog`** (with `+ New Server`).
+   - Pinned **`Overview`** link above a 2-level **`Clients → Experiments`** tree strictly scoped to the active server, with `+` quick-add buttons and a toggleable inline filter inside the `Clients` section.
+   - Hover-revealed border collapse/expand pill (persisted in `localStorage`); the collapsed rail exposes direct **Switch Server**, **Server Overview**, and a floating **Clients & Experiments** flyout popover (with search and `+ New Client`).
+   - Pinned **JWT Scratchpad** and **Settings** links at the bottom in both expanded and collapsed states; keyring status lives in Settings and the Client Secret plaintext opt-in flow (no sidebar keyring banner).
+2. **Unified `PageHeader`, `ActionMenu` & Summary / Edit Views (`components/`, `features/servers`, `features/clients`, `features/settings`, `features/inspector`)**:
+   - Every top-level view (Server, Client, Experiment, JWT Scratchpad, Settings) shares a full-bleed `h-14` **`PageHeader`** (aligned with the sidebar top bar) with clickable parent breadcrumbs, mode/status badges (`New`, `Editing`, `Unsaved`), primary operational actions, and a keyboard-accessible `•••` **`ActionMenu`** for entity-wide lifecycle/destructive actions (`Duplicate`, `Delete`).
+   - **Server view**: lands on **Summary** (overview, endpoints, clients list, and read-only Discovery & JWKS JSON tabs outside `<form>`) with 1-click **Edit** mode (Issuer URL, "Fetch Discovery", overridden endpoints, `allowInsecureTls`).
+   - **Client view**: lands on **Summary** (configuration overview, secret reveal/clear with keychain status, experiments list) with 1-click **Edit** mode (`client_id`, secret input + explicit plaintext opt-in fallback if keyring unavailable, `tokenAuthMethod`, `redirect_uri`, default scopes).
+3. **Experiment Summary (`Runs`) & Full-Page Create / Edit (`features/experiments`, `features/runs`, `features/inspector`)**:
+   - **Summary (`Runs`) default mode**: `PageHeader` displays clickable `Server › Client` breadcrumbs, **`Edit`** button, primary **`Run ▾`** split button (`Run All (Browser)`, `Run & Copy URL (Incognito)`, `Run Step-by-Step`), and `•••` menu (`Duplicate Experiment`, `Delete Experiment`).
+   - **Full-page Create / Edit mode (`ExperimentBuilderView`)**: unified with Server/Client creation (no `NewExperimentModal`); `New`/`Editing`/`Unsaved` badges, **`Cancel`**, **`Create Experiment`** / **`Save`**, and **`Create & Run`** / **`Save & Run`**. Ephemeral starter template cards (`Auth Code + PKCE`, `Auth Code + PKCE + UserInfo + Refresh`) render inline only when `steps.length === 0` (with a 1-click **`Clear all`** button to restore them), alongside ordered **collapsible Step Cards** (1-line summary when collapsed; expandable to edit config, `ValueSource`, and negative-testing overrides) and **`+ Add Step ▾`** (`AddStepDropdown`).
+   - **3-Column Master-Detail `Runs` Debugger**:
      - **Col 1 — Run History (~210px)**: compact past runs list (status badge, relative timestamp, step count, delete), with **`Start First Run`** in the empty state.
      - **Col 2 — Step Execution Timeline (~300px)**: pinned debugger toolbar (**`Next Step`** / **`Run All`** when paused; **`Pause`** only while actively executing), compact live `waiting_callback` banner (with `Pause`, `Open Browser`, and `Copy URL`), lightweight `"Run Context / Latest Tokens"` item at top, ordered step cards (`template` / `ad-hoc` badges, status, duration, edit/remove for unexecuted `pending` steps), and a sticky-footer **`+ Add Ad-Hoc Step ▾`** dropdown opening a shared modal **`RunStepDialog`** (also used when editing `pending` steps).
      - **Col 3 — Selected Step Inspector (flex-1)**: step-level error banner positioned above the contextual tab bar (failed HTTP steps with no emitted tokens/claims default to **HTTP**), with tabs matched strictly to the clicked step:

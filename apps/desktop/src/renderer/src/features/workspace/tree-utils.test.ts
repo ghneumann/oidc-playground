@@ -2,6 +2,7 @@ import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
 import { describe, expect, it } from 'vitest';
 import {
   SIDEBAR_COLLAPSED_STORAGE_KEY,
+  buildServerClientTree,
   buildWorkspaceTree,
   getNextDefaultExperimentName,
   readSidebarCollapsed,
@@ -123,6 +124,20 @@ describe('workspace tree utils', () => {
     const byClientId = buildWorkspaceTree(SERVERS, CLIENTS, EXPERIMENTS, 'spa-pkce');
     expect(byClientId).toHaveLength(1);
     expect(byClientId[0]?.clients[0]?.experiments).toHaveLength(2);
+  });
+
+  it('builds a 2-level Clients -> Experiments tree scoped strictly to one server', () => {
+    const full = buildServerClientTree(SERVER_1.id, CLIENTS, EXPERIMENTS, '');
+    expect(full).toHaveLength(1);
+    expect(full[0]?.client.id).toBe(CLIENT_1.id);
+    expect(full[0]?.experiments).toHaveLength(2);
+
+    const filtered = buildServerClientTree(SERVER_1.id, CLIENTS, EXPERIMENTS, 'negative');
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.experiments.map((e) => e.id)).toEqual([EXP_2.id]);
+
+    const otherServer = buildServerClientTree(SERVER_2.id, CLIENTS, EXPERIMENTS, 'spa-pkce');
+    expect(otherServer).toHaveLength(0);
   });
 
   it('generates sequential default experiment names without collisions', () => {

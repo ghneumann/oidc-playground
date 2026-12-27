@@ -1,9 +1,9 @@
 import type { ClientDTO, StepConfig, StepType } from '@oidc-playground/shared';
 import { Check, Plus, X } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
+import { shouldDismissBackdropClick } from '../../components/ConfirmModal.js';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { STEP_ICON_STYLES } from '../experiments/AddStepDropdown.js';
-import { shouldDismissBackdropClick } from '../experiments/NewExperimentModal.js';
 import { StepConfigEditor } from '../experiments/StepConfigEditor.js';
 import { type PriorStepOption, STEP_TYPE_META } from '../experiments/step-utils.js';
 

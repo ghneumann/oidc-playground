@@ -82,6 +82,50 @@ export function buildWorkspaceTree(
   return tree;
 }
 
+/**
+ * Builds a filtered Clients -> Experiments 2-level hierarchy scoped to a single server.
+ */
+export function buildServerClientTree(
+  serverId: string,
+  clients: readonly ClientDTO[],
+  experiments: readonly Experiment[],
+  searchQuery: string,
+): ClientTreeNode[] {
+  const q = searchQuery.trim().toLowerCase();
+
+  const experimentsByClient = new Map<string, Experiment[]>();
+  for (const experiment of experiments) {
+    const list = experimentsByClient.get(experiment.clientId) ?? [];
+    list.push(experiment);
+    experimentsByClient.set(experiment.clientId, list);
+  }
+
+  const clientNodes: ClientTreeNode[] = [];
+  for (const client of clients) {
+    if (client.serverId !== serverId) {
+      continue;
+    }
+    const clientExperiments = experimentsByClient.get(client.id) ?? [];
+    const clientSelfMatches =
+      q.length === 0 || matchesQuery(client.name, q) || matchesQuery(client.clientId, q);
+
+    const visibleExperiments = clientSelfMatches
+      ? clientExperiments
+      : clientExperiments.filter(
+          (exp) => matchesQuery(exp.name, q) || matchesQuery(exp.description, q),
+        );
+
+    if (clientSelfMatches || visibleExperiments.length > 0) {
+      clientNodes.push({
+        client,
+        experiments: visibleExperiments,
+      });
+    }
+  }
+
+  return clientNodes;
+}
+
 export function getNextDefaultExperimentName(existingExperiments: readonly Experiment[]): string {
   const base = 'New Experiment';
   const existingNames = new Set(existingExperiments.map((exp) => exp.name.trim()));
