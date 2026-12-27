@@ -73,7 +73,7 @@ const KEYCHAIN_UNAVAILABLE: KeychainStatus = {
 describe('renderer UI smoke rendering', () => {
   it('renders App shell without Node or Electron runtime calls', () => {
     const html = renderToStaticMarkup(<App />);
-    expect(html).toContain('OIDC Playground');
+    expect(html).toContain('Switch active server');
     expect(html).toContain('JWT Scratchpad');
     expect(html).toContain('Settings / Export-Import');
     expect(html).toContain('Collapse sidebar');
@@ -144,7 +144,8 @@ describe('renderer UI smoke rendering', () => {
     expect(expandedHtml).toContain('data-collapsed="false"');
     expect(expandedHtml).toContain('Collapse sidebar');
     expect(expandedHtml).toContain('Switch active server');
-    expect(expandedHtml).toContain('Server Overview');
+    expect(expandedHtml).toContain('Overview');
+    expect(expandedHtml).toContain('Filter clients and experiments');
     expect(expandedHtml).toContain('Local Mock IdP');
     expect(expandedHtml).toContain('Confidential Client');
     expect(expandedHtml).toContain('Auth Code + PKCE');
@@ -193,9 +194,12 @@ describe('renderer UI smoke rendering', () => {
     );
     expect(collapsedHtml).toContain('data-collapsed="true"');
     expect(collapsedHtml).toContain('Expand sidebar');
+    expect(collapsedHtml).toContain('Switch server (Local Mock IdP)');
+    expect(collapsedHtml).toContain('Server Overview');
+    expect(collapsedHtml).toContain('Browse clients and experiments');
     expect(collapsedHtml).toContain('JWT Scratchpad');
     expect(collapsedHtml).toContain('Settings / Export-Import');
-    expect(collapsedHtml).not.toContain('Filter clients');
+    expect(collapsedHtml).not.toContain('Expand workspace tree');
   });
 
   it('renders ServerEditor summary and edit modes cleanly', () => {

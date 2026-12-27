@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   AppWindow,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
   FlaskConical,
@@ -10,16 +11,13 @@ import {
   Globe,
   KeyRound,
   KeySquare,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Search,
   Server as ServerIcon,
   Settings,
-  ShieldCheck,
   X,
 } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { buildServerClientTree } from './tree-utils.js';
 
 export type ActiveWorkspaceView =
@@ -75,8 +73,16 @@ export function WorkspaceSidebar({
   onSelectView,
 }: WorkspaceSidebarProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [flyoutOpen, setFlyoutOpen] = useState(false);
   const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const flyoutSearchRef = useRef<HTMLInputElement | null>(null);
+  const flyoutContainerRef = useRef<HTMLDivElement | null>(null);
+
   const searchId = useId();
+  const flyoutSearchId = useId();
 
   const activeServer = useMemo(
     () => servers.find((server) => server.id === selectedServerId) ?? null,
@@ -95,30 +101,241 @@ export function WorkspaceSidebar({
     [activeServer, clients, experiments, searchQuery],
   );
 
+  useEffect(() => {
+    if (!collapsed) {
+      setFlyoutOpen(false);
+    }
+  }, [collapsed]);
+
+  useEffect(() => {
+    if (filterOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [filterOpen]);
+
+  useEffect(() => {
+    if (!flyoutOpen) {
+      return;
+    }
+    flyoutSearchRef.current?.focus();
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        flyoutContainerRef.current &&
+        event.target instanceof Node &&
+        !flyoutContainerRef.current.contains(event.target)
+      ) {
+        setFlyoutOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFlyoutOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [flyoutOpen]);
+
   const toggleClientExpanded = (clientId: string) => {
     setCollapsedClients((prev) => ({ ...prev, [clientId]: !prev[clientId] }));
   };
 
-  const isWorkspaceTreeActive =
-    activeView === 'server' || activeView === 'client' || activeView === 'experiment';
+  const handleToggleFilter = () => {
+    setFilterOpen((prev) => {
+      if (prev) {
+        setSearchQuery('');
+      }
+      return !prev;
+    });
+  };
+
+  const isServerOverviewSelected =
+    activeView === 'server' && !isCreatingServer && activeServer !== null;
+  const isClientsOrExperimentsActive = activeView === 'client' || activeView === 'experiment';
+
+  const renderClientTreeList = (onItemChosen?: () => void) => {
+    if (!activeServer) {
+      return null;
+    }
+
+    if (clientTree.length === 0) {
+      return (
+        <div className="mx-1 mt-1 rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-3 text-center text-xs text-slate-400">
+          {activeServerClients.length === 0
+            ? 'No OAuth clients yet.'
+            : 'No clients or experiments match your filter.'}
+        </div>
+      );
+    }
+
+    return (
+      <ul className="space-y-1">
+        {clientTree.map(({ client, experiments: clientExperiments }) => {
+          const clientExpanded = isSearching || !collapsedClients[client.id];
+          const isClientSelected =
+            activeView === 'client' &&
+            creatingClientForServerId === null &&
+            selectedClientId === client.id;
+
+          return (
+            <li key={client.id}>
+              <div
+                className={`group flex items-center gap-0.5 rounded-md px-1 py-1 text-xs transition ${
+                  isClientSelected
+                    ? 'bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40'
+                    : 'text-slate-300 hover:bg-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-expanded={clientExpanded}
+                  aria-label={`${clientExpanded ? 'Collapse' : 'Expand'} client ${client.name}`}
+                  onClick={() => toggleClientExpanded(client.id)}
+                  className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-800 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
+                >
+                  {clientExpanded ? (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectClient(activeServer.id, client.id);
+                    onItemChosen?.();
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-0.5 py-0.5 text-left focus-visible:outline-2 focus-visible:outline-sky-400"
+                >
+                  <AppWindow
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isClientSelected ? 'text-sky-400' : 'text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-medium">{client.name}</span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={`New experiment for ${client.name}`}
+                  title={`New experiment for ${client.name}`}
+                  onClick={() => {
+                    setCollapsedClients((prev) => ({
+                      ...prev,
+                      [client.id]: false,
+                    }));
+                    onStartCreateExperiment(activeServer.id, client.id);
+                    onItemChosen?.();
+                  }}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {clientExpanded ? (
+                <ul className="mt-0.5 ml-3 space-y-0.5 border-l border-slate-800/80 pl-4">
+                  {clientExperiments.length === 0 ? (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onStartCreateExperiment(activeServer.id, client.id);
+                          onItemChosen?.();
+                        }}
+                        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-slate-500 transition hover:bg-slate-900 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      >
+                        <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>New Experiment</span>
+                      </button>
+                    </li>
+                  ) : (
+                    clientExperiments.map((experiment) => {
+                      const isExpSelected =
+                        activeView === 'experiment' && selectedExperimentId === experiment.id;
+
+                      return (
+                        <li key={experiment.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectExperiment(activeServer.id, client.id, experiment.id);
+                              onItemChosen?.();
+                            }}
+                            className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                              isExpSelected
+                                ? 'bg-sky-500/15 font-medium text-sky-200 ring-1 ring-sky-500/40'
+                                : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                            }`}
+                          >
+                            <FlaskConical
+                              className={`h-3.5 w-3.5 shrink-0 ${
+                                isExpSelected ? 'text-sky-400' : 'text-slate-500'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{experiment.name}</span>
+                          </button>
+                        </li>
+                      );
+                    })
+                  )}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+
+  const renderBorderCollapseToggle = (isCollapsedState: boolean) => (
+    <button
+      type="button"
+      aria-label={isCollapsedState ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-expanded={!isCollapsedState}
+      title={isCollapsedState ? 'Expand sidebar' : 'Collapse sidebar'}
+      onClick={onToggleCollapsed}
+      className="absolute top-1/2 -right-3 z-30 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-300 opacity-0 shadow-lg transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-sky-400 group-hover/sidebar:opacity-100"
+    >
+      {isCollapsedState ? (
+        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+      ) : (
+        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+      )}
+    </button>
+  );
 
   if (collapsed) {
     return (
       <aside
         aria-label="Workspace explorer"
         data-collapsed="true"
-        className="flex h-full w-12 shrink-0 flex-col items-center border-r border-slate-800 bg-slate-950 text-slate-200"
+        className="group/sidebar relative flex h-full w-12 shrink-0 flex-col items-center border-r border-slate-800 bg-slate-950 text-slate-200"
       >
+        {renderBorderCollapseToggle(true)}
+
         <div className="flex h-14 w-full shrink-0 items-center justify-center border-b border-slate-800">
           <button
             type="button"
-            aria-label="Expand sidebar"
-            aria-expanded={false}
-            title="Expand sidebar"
-            onClick={onToggleCollapsed}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+            aria-label={activeServer ? `Switch server (${activeServer.name})` : 'Select server'}
+            title={activeServer ? `Switch server: ${activeServer.name}` : 'Select server'}
+            onClick={() => {
+              setFlyoutOpen(false);
+              onOpenServerSelector();
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/15 text-sky-400 transition hover:bg-sky-500/25 focus-visible:outline-2 focus-visible:outline-sky-400"
           >
-            <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+            <ServerIcon className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -128,36 +345,132 @@ export function WorkspaceSidebar({
         >
           <button
             type="button"
-            aria-label={activeServer ? `Switch server (${activeServer.name})` : 'Select server'}
-            title={activeServer ? `Switch server: ${activeServer.name}` : 'Select server'}
-            onClick={onOpenServerSelector}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-300 transition hover:bg-slate-900 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
-          >
-            <ServerIcon className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            aria-label="Workspace tree"
-            title="Expand workspace tree"
-            onClick={onToggleCollapsed}
-            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              isWorkspaceTreeActive
+            disabled={!activeServer}
+            aria-label="Server Overview"
+            title={activeServer ? `Server Overview (${activeServer.name})` : 'No server selected'}
+            onClick={() => {
+              if (activeServer) {
+                setFlyoutOpen(false);
+                onSelectServer(activeServer.id);
+              }
+            }}
+            className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-40 ${
+              isServerOverviewSelected
                 ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
                 : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
             }`}
           >
-            <FolderTree className="h-4 w-4" aria-hidden="true" />
+            <Globe className="h-4 w-4" aria-hidden="true" />
           </button>
 
-          <div className="my-1.5 h-px w-6 bg-slate-800" aria-hidden="true" />
+          <div ref={flyoutContainerRef} className="relative">
+            <button
+              type="button"
+              disabled={!activeServer}
+              aria-label="Browse clients and experiments"
+              aria-expanded={flyoutOpen}
+              title={activeServer ? 'Clients & Experiments' : 'No server selected'}
+              onClick={() => setFlyoutOpen((prev) => !prev)}
+              className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-40 ${
+                flyoutOpen || isClientsOrExperimentsActive
+                  ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+              }`}
+            >
+              <FolderTree className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            {flyoutOpen && activeServer ? (
+              <section
+                aria-label={`Clients and experiments for ${activeServer.name}`}
+                className="absolute top-0 left-full z-40 ml-2 flex max-h-[calc(100vh-8rem)] w-72 flex-col rounded-xl border border-slate-700 bg-slate-950 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-100">
+                      {activeServer.name}
+                    </p>
+                    <p className="font-mono text-[10px] text-slate-400">
+                      {activeServerClients.length}{' '}
+                      {activeServerClients.length === 1 ? 'client' : 'clients'}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="New Client"
+                      title="New Client"
+                      onClick={() => {
+                        setFlyoutOpen(false);
+                        onStartCreateClient(activeServer.id);
+                      }}
+                      className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Close clients flyout"
+                      onClick={() => setFlyoutOpen(false)}
+                      className="flex h-6 w-6 items-center justify-center rounded text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border-b border-slate-800/80 px-2.5 py-2">
+                  <label htmlFor={flyoutSearchId} className="visually-hidden">
+                    Filter clients and experiments
+                  </label>
+                  <div className="relative flex items-center">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      ref={flyoutSearchRef}
+                      id={flyoutSearchId}
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter clients & experiments…"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="w-full rounded-md border border-slate-800 bg-slate-900 py-1.5 pr-7 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    />
+                    {searchQuery.length > 0 ? (
+                      <button
+                        type="button"
+                        aria-label="Clear filter"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-1.5 rounded p-0.5 text-slate-400 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto p-2">
+                  {renderClientTreeList(() => setFlyoutOpen(false))}
+                </div>
+              </section>
+            ) : null}
+          </div>
+
+          <div className="my-1 h-px w-6 bg-slate-800" aria-hidden="true" />
 
           <button
             type="button"
             aria-label="JWT Scratchpad"
             title="JWT Scratchpad"
             aria-current={activeView === 'jwt_scratchpad' ? 'page' : undefined}
-            onClick={() => onSelectView('jwt_scratchpad')}
+            onClick={() => {
+              setFlyoutOpen(false);
+              onSelectView('jwt_scratchpad');
+            }}
             className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
               activeView === 'jwt_scratchpad'
                 ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
@@ -172,7 +485,10 @@ export function WorkspaceSidebar({
             aria-label="Settings / Export-Import"
             title="Settings / Export-Import"
             aria-current={activeView === 'settings' ? 'page' : undefined}
-            onClick={() => onSelectView('settings')}
+            onClick={() => {
+              setFlyoutOpen(false);
+              onSelectView('settings');
+            }}
             className={`flex h-8 w-8 items-center justify-center rounded-md transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
               activeView === 'settings'
                 ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/40'
@@ -186,7 +502,10 @@ export function WorkspaceSidebar({
         <div className="flex w-full shrink-0 justify-center border-t border-slate-800 py-2.5">
           <button
             type="button"
-            onClick={() => onSelectView('settings')}
+            onClick={() => {
+              setFlyoutOpen(false);
+              onSelectView('settings');
+            }}
             aria-label={
               keychainStatus === null
                 ? 'Checking OS keyring status'
@@ -220,50 +539,26 @@ export function WorkspaceSidebar({
     );
   }
 
-  const isServerOverviewSelected =
-    activeView === 'server' && !isCreatingServer && activeServer !== null;
-
   return (
     <aside
       aria-label="Workspace explorer"
       data-collapsed="false"
-      className="flex h-full w-72 shrink-0 flex-col border-r border-slate-800 bg-slate-950 text-slate-200"
+      className="group/sidebar relative flex h-full w-72 shrink-0 flex-col border-r border-slate-800 bg-slate-950 text-slate-200"
     >
-      <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/15 text-sky-400">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold tracking-tight text-slate-100">
-              OIDC Playground
-            </p>
-            <p className="truncate text-[11px] text-slate-400">Protocol Workbench</p>
-          </div>
-        </div>
+      {renderBorderCollapseToggle(false)}
 
-        <button
-          type="button"
-          aria-label="Collapse sidebar"
-          aria-expanded={true}
-          title="Collapse sidebar"
-          onClick={onToggleCollapsed}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
-        >
-          <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Active Server Switcher */}
-      <div className="space-y-1.5 border-b border-slate-800/80 px-3 py-2.5">
+      {/* Top Bar: Full-width Active Server Switcher */}
+      <div className="flex h-14 shrink-0 items-center border-b border-slate-800 px-2.5">
         <button
           type="button"
           aria-label="Switch active server"
           onClick={onOpenServerSelector}
-          className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-2 text-left transition hover:border-slate-700 hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-sky-400"
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-slate-900 focus-visible:outline-2 focus-visible:outline-sky-400"
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <ServerIcon className="h-4 w-4 shrink-0 text-sky-400" aria-hidden="true" />
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-500/30 bg-sky-500/15 text-sky-400">
+              <ServerIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-slate-100">
                 {activeServer ? activeServer.name : 'No server selected'}
@@ -272,15 +567,18 @@ export function WorkspaceSidebar({
                 {activeServer
                   ? activeServer.issuerUrl
                   : servers.length === 0
-                    ? 'Create a server to get started'
-                    : 'Click to select a server'}
+                    ? 'Add a server'
+                    : 'Select a server'}
               </p>
             </div>
           </div>
           <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
         </button>
+      </div>
 
-        {activeServer ? (
+      {/* Unified Active Server Navigation */}
+      {activeServer ? (
+        <div className="flex-1 overflow-y-auto px-2 py-2.5">
           <button
             type="button"
             onClick={() => onSelectServer(activeServer.id)}
@@ -296,50 +594,11 @@ export function WorkspaceSidebar({
               }`}
               aria-hidden="true"
             />
-            <span>Server Overview</span>
+            <span>Overview</span>
           </button>
-        ) : null}
-      </div>
 
-      {activeServer ? (
-        <>
-          <div className="border-b border-slate-800/80 px-3 py-2">
-            <search>
-              <label htmlFor={searchId} className="visually-hidden">
-                Filter clients and experiments
-              </label>
-              <div className="relative flex items-center">
-                <Search
-                  className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500"
-                  aria-hidden="true"
-                />
-                <input
-                  id={searchId}
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter clients & experiments…"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="w-full rounded-md border border-slate-800 bg-slate-900 py-1.5 pr-7 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
-                />
-                {searchQuery.length > 0 ? (
-                  <button
-                    type="button"
-                    aria-label="Clear workspace filter"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-1.5 rounded p-0.5 text-slate-400 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            </search>
-          </div>
-
-          <div className="flex-1 overflow-y-auto px-2 py-2.5">
-            <div className="mb-2 flex items-center justify-between gap-2 px-2">
+          <div className="mt-4">
+            <div className="mb-1.5 flex items-center justify-between gap-1 px-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Clients
@@ -349,142 +608,86 @@ export function WorkspaceSidebar({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onStartCreateClient(activeServer.id)}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
-                  creatingClientForServerId === activeServer.id
-                    ? 'border-sky-500 bg-sky-500/20 text-sky-200'
-                    : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-500 hover:bg-slate-800'
-                }`}
-              >
-                <Plus className="h-3 w-3" aria-hidden="true" />
-                <span>New Client</span>
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  aria-label="Filter clients and experiments"
+                  aria-pressed={filterOpen || isSearching}
+                  title="Filter clients & experiments"
+                  onClick={handleToggleFilter}
+                  className={`flex h-6 w-6 items-center justify-center rounded transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                    filterOpen || isSearching
+                      ? 'bg-sky-500/15 text-sky-300'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="New Client"
+                  title="New Client"
+                  onClick={() => onStartCreateClient(activeServer.id)}
+                  className={`flex h-6 w-6 items-center justify-center rounded transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                    creatingClientForServerId === activeServer.id
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'
+                  }`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
-            {clientTree.length === 0 ? (
-              <div className="mx-1 mt-2 rounded-lg border border-dashed border-slate-800 bg-slate-900/40 p-3 text-center text-xs text-slate-400">
-                {activeServerClients.length === 0
-                  ? 'No OAuth clients yet.'
-                  : 'No clients or experiments match your filter.'}
+            {filterOpen || isSearching ? (
+              <div className="mb-2 px-1">
+                <search>
+                  <label htmlFor={searchId} className="visually-hidden">
+                    Filter clients and experiments
+                  </label>
+                  <div className="relative flex items-center">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500"
+                      aria-hidden="true"
+                    />
+                    <input
+                      ref={searchInputRef}
+                      id={searchId}
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setSearchQuery('');
+                          setFilterOpen(false);
+                        }
+                      }}
+                      placeholder="Filter clients & experiments…"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="w-full rounded-md border border-slate-800 bg-slate-900 py-1 pr-7 pl-8 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Close workspace filter"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setFilterOpen(false);
+                      }}
+                      className="absolute right-1.5 rounded p-0.5 text-slate-400 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </search>
               </div>
-            ) : (
-              <ul className="space-y-1">
-                {clientTree.map(({ client, experiments: clientExperiments }) => {
-                  const clientExpanded = isSearching || !collapsedClients[client.id];
-                  const isClientSelected =
-                    activeView === 'client' &&
-                    creatingClientForServerId === null &&
-                    selectedClientId === client.id;
+            ) : null}
 
-                  return (
-                    <li key={client.id}>
-                      <div
-                        className={`group flex items-center gap-1 rounded-md px-1 py-1 text-xs transition ${
-                          isClientSelected
-                            ? 'bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40'
-                            : 'text-slate-300 hover:bg-slate-900'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          aria-expanded={clientExpanded}
-                          aria-label={`${clientExpanded ? 'Collapse' : 'Expand'} client ${client.name}`}
-                          onClick={() => toggleClientExpanded(client.id)}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 hover:bg-slate-800 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
-                        >
-                          {clientExpanded ? (
-                            <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onSelectClient(activeServer.id, client.id)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left focus-visible:outline-2 focus-visible:outline-sky-400"
-                        >
-                          <AppWindow
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              isClientSelected ? 'text-sky-400' : 'text-slate-400'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate font-medium">{client.name}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          aria-label={`New experiment for ${client.name}`}
-                          title={`New experiment for ${client.name}`}
-                          onClick={() => {
-                            setCollapsedClients((prev) => ({
-                              ...prev,
-                              [client.id]: false,
-                            }));
-                            onStartCreateExperiment(activeServer.id, client.id);
-                          }}
-                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-500 transition hover:bg-slate-800 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-400"
-                        >
-                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-
-                      {clientExpanded ? (
-                        <ul className="mt-0.5 ml-3.5 space-y-0.5 border-l border-slate-800/80 pl-2">
-                          {clientExperiments.length === 0 ? (
-                            <li>
-                              <button
-                                type="button"
-                                onClick={() => onStartCreateExperiment(activeServer.id, client.id)}
-                                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-slate-500 transition hover:bg-slate-900 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
-                              >
-                                <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                <span>New Experiment</span>
-                              </button>
-                            </li>
-                          ) : (
-                            clientExperiments.map((experiment) => {
-                              const isExpSelected =
-                                activeView === 'experiment' &&
-                                selectedExperimentId === experiment.id;
-
-                              return (
-                                <li key={experiment.id}>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onSelectExperiment(activeServer.id, client.id, experiment.id)
-                                    }
-                                    className={`flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                                      isExpSelected
-                                        ? 'bg-sky-500/15 font-medium text-sky-200 ring-1 ring-sky-500/40'
-                                        : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-                                    }`}
-                                  >
-                                    <FlaskConical
-                                      className={`h-3.5 w-3.5 shrink-0 ${
-                                        isExpSelected ? 'text-sky-400' : 'text-slate-500'
-                                      }`}
-                                      aria-hidden="true"
-                                    />
-                                    <span className="truncate">{experiment.name}</span>
-                                  </button>
-                                </li>
-                              );
-                            })
-                          )}
-                        </ul>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            {renderClientTreeList()}
           </div>
-        </>
+        </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-4 text-center">
           <p className="text-xs text-slate-400">
