@@ -1,9 +1,4 @@
-import type {
-  ClientDTO,
-  ExecutionMode,
-  ExperimentStep,
-  StepType,
-} from '@oidc-playground/shared';
+import type { ClientDTO, ExecutionMode, ExperimentStep, StepType } from '@oidc-playground/shared';
 import { ChevronsDownUp, ChevronsUpDown, Trash2 } from 'lucide-react';
 import { type FormEvent, useId } from 'react';
 import { NoticeBanner } from '../../components/NoticeBanner.js';

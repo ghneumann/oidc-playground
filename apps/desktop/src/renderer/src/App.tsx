@@ -22,6 +22,7 @@ import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
   type ActiveWorkspaceView,
+  ServerSelectorDialog,
   WorkspaceSidebar,
   getNextDefaultExperimentName,
   readSidebarCollapsed,
@@ -39,6 +40,7 @@ export function App() {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => readSidebarCollapsed());
+  const [serverSelectorOpen, setServerSelectorOpen] = useState(false);
   const [activeView, setActiveView] = useState<ActiveWorkspaceView>('server');
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -389,6 +391,14 @@ export function App() {
     setActiveView(selectedClientId ? 'client' : 'server');
   };
 
+  const clientCountsByServerId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const client of clients) {
+      counts[client.serverId] = (counts[client.serverId] ?? 0) + 1;
+    }
+    return counts;
+  }, [clients]);
+
   const experimentCountsByClientId = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const exp of experiments) {
@@ -428,6 +438,7 @@ export function App() {
         creatingClientForServerId={creatingClientForServerId}
         collapsed={sidebarCollapsed}
         onToggleCollapsed={handleToggleSidebarCollapsed}
+        onOpenServerSelector={() => setServerSelectorOpen(true)}
         onSelectServer={handleSelectServer}
         onSelectClient={handleSelectClient}
         onSelectExperiment={handleSelectExperiment}
@@ -620,6 +631,22 @@ export function App() {
           )}
         </main>
       )}
+
+      <ServerSelectorDialog
+        open={serverSelectorOpen}
+        servers={servers}
+        activeServerId={selectedServerId}
+        clientCountsByServerId={clientCountsByServerId}
+        onSelectServer={(serverId) => {
+          setServerSelectorOpen(false);
+          handleSelectServer(serverId);
+        }}
+        onStartCreateServer={() => {
+          setServerSelectorOpen(false);
+          handleStartCreateServer();
+        }}
+        onClose={() => setServerSelectorOpen(false)}
+      />
     </div>
   );
 }

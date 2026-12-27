@@ -12,7 +12,7 @@ import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index
 import { RunTimelinePanel } from './features/runs/index.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
-import { WorkspaceSidebar } from './features/workspace/index.js';
+import { ServerSelectorDialog, WorkspaceSidebar } from './features/workspace/index.js';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
@@ -116,7 +116,7 @@ describe('renderer UI smoke rendering', () => {
     expect(openModalHtml).toContain('Delete server?');
   });
 
-  it('renders WorkspaceSidebar in both expanded tree and collapsed icon rail states', () => {
+  it('renders WorkspaceSidebar with active server switcher, 2-level tree, and ServerSelectorDialog', () => {
     const expandedHtml = renderToStaticMarkup(
       <WorkspaceSidebar
         servers={[SAMPLE_SERVER]}
@@ -131,6 +131,7 @@ describe('renderer UI smoke rendering', () => {
         creatingClientForServerId={null}
         collapsed={false}
         onToggleCollapsed={vi.fn()}
+        onOpenServerSelector={vi.fn()}
         onSelectServer={vi.fn()}
         onSelectClient={vi.fn()}
         onSelectExperiment={vi.fn()}
@@ -142,10 +143,29 @@ describe('renderer UI smoke rendering', () => {
     );
     expect(expandedHtml).toContain('data-collapsed="false"');
     expect(expandedHtml).toContain('Collapse sidebar');
+    expect(expandedHtml).toContain('Switch active server');
+    expect(expandedHtml).toContain('Server Overview');
     expect(expandedHtml).toContain('Local Mock IdP');
     expect(expandedHtml).toContain('Confidential Client');
     expect(expandedHtml).toContain('Auth Code + PKCE');
     expect(expandedHtml).toContain('Keyring Unavailable');
+
+    const selectorHtml = renderToStaticMarkup(
+      <ServerSelectorDialog
+        open={true}
+        servers={[SAMPLE_SERVER]}
+        activeServerId={SAMPLE_SERVER.id}
+        clientCountsByServerId={{ [SAMPLE_SERVER.id]: 1 }}
+        onSelectServer={vi.fn()}
+        onStartCreateServer={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(selectorHtml).toContain('<dialog');
+    expect(selectorHtml).toContain('Select Server');
+    expect(selectorHtml).toContain('Local Mock IdP');
+    expect(selectorHtml).toContain('1 client');
+    expect(selectorHtml).toContain('New Server');
 
     const collapsedHtml = renderToStaticMarkup(
       <WorkspaceSidebar
@@ -161,6 +181,7 @@ describe('renderer UI smoke rendering', () => {
         creatingClientForServerId={null}
         collapsed={true}
         onToggleCollapsed={vi.fn()}
+        onOpenServerSelector={vi.fn()}
         onSelectServer={vi.fn()}
         onSelectClient={vi.fn()}
         onSelectExperiment={vi.fn()}
@@ -174,7 +195,7 @@ describe('renderer UI smoke rendering', () => {
     expect(collapsedHtml).toContain('Expand sidebar');
     expect(collapsedHtml).toContain('JWT Scratchpad');
     expect(collapsedHtml).toContain('Settings / Export-Import');
-    expect(collapsedHtml).not.toContain('Filter workspace');
+    expect(collapsedHtml).not.toContain('Filter clients');
   });
 
   it('renders ServerEditor summary and edit modes cleanly', () => {
