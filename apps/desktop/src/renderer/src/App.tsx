@@ -11,9 +11,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from './components/EmptyState.js';
 import { NoticeBanner } from './components/NoticeBanner.js';
 import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
+import { ExperimentWorkspacePanel } from './features/experiments/index.js';
 import { JwtScratchpadView, type RunInspectionTarget } from './features/inspector/index.js';
-import { getNextRunHydrationState, shouldSkipRunFetch } from './features/runs/run-utils.js';
+import {
+  getDefaultSelectedTarget,
+  getNextRunHydrationState,
+  shouldSkipRunFetch,
+} from './features/runs/run-utils.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
@@ -44,7 +48,7 @@ export function App() {
 
   const [isCreatingServer, setIsCreatingServer] = useState(false);
   const [creatingClientForServerId, setCreatingClientForServerId] = useState<string | null>(null);
-  const [newExperimentTarget, setNewExperimentTarget] = useState<{
+  const [creatingExperimentTarget, setCreatingExperimentTarget] = useState<{
     serverId: string;
     clientId: string;
   } | null>(null);
@@ -89,7 +93,7 @@ export function App() {
       if (!preserveSelection) {
         setIsCreatingServer(false);
         setCreatingClientForServerId(null);
-        setNewExperimentTarget(null);
+        setCreatingExperimentTarget(null);
         setSelectedServerId(nextServers[0]?.id ?? null);
         setSelectedClientId(null);
         setSelectedExperimentId(null);
@@ -217,34 +221,21 @@ export function App() {
     [servers, creatingClientForServerId],
   );
 
-  const modalServer = useMemo(
-    () =>
-      newExperimentTarget
-        ? (servers.find((s) => s.id === newExperimentTarget.serverId) ?? null)
-        : null,
-    [servers, newExperimentTarget],
-  );
-  const modalClient = useMemo(
-    () =>
-      newExperimentTarget
-        ? (clients.find((c) => c.id === newExperimentTarget.clientId) ?? null)
-        : null,
-    [clients, newExperimentTarget],
-  );
-  const modalDefaultExperimentName = useMemo(() => {
-    if (!newExperimentTarget) {
+  const creatingExperimentDefaultName = useMemo(() => {
+    if (!creatingExperimentTarget) {
       return 'New Experiment';
     }
     const clientExperiments = experiments.filter(
-      (exp) => exp.clientId === newExperimentTarget.clientId,
+      (exp) => exp.clientId === creatingExperimentTarget.clientId,
     );
     return getNextDefaultExperimentName(clientExperiments);
-  }, [experiments, newExperimentTarget]);
+  }, [experiments, creatingExperimentTarget]);
 
   const handleSelectServer = (serverId: string) => {
     setActiveView('server');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
+    setCreatingExperimentTarget(null);
     setSelectedServerId(serverId);
     setSelectedClientId(null);
     setSelectedExperimentId(null);
@@ -256,6 +247,7 @@ export function App() {
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
+    setCreatingExperimentTarget(null);
     setSelectedServerId(serverId);
     setSelectedClientId(clientId);
     setSelectedExperimentId(null);
@@ -267,6 +259,7 @@ export function App() {
     setActiveView('experiment');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
+    setCreatingExperimentTarget(null);
     setSelectedServerId(serverId);
     setSelectedClientId(clientId);
     setSelectedExperimentId(experimentId);
@@ -278,6 +271,7 @@ export function App() {
     setActiveView('server');
     setIsCreatingServer(true);
     setCreatingClientForServerId(null);
+    setCreatingExperimentTarget(null);
     setSelectedServerId(null);
     setSelectedClientId(null);
     setSelectedExperimentId(null);
@@ -287,6 +281,7 @@ export function App() {
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(serverId);
+    setCreatingExperimentTarget(null);
     setSelectedServerId(serverId);
     setSelectedClientId(null);
     setSelectedExperimentId(null);
@@ -294,22 +289,43 @@ export function App() {
 
   const handleStartCreateExperiment = (serverId: string, clientId: string) => {
     setWorkspaceError(null);
-    setNewExperimentTarget({ serverId, clientId });
+    setActiveView('experiment');
+    setIsCreatingServer(false);
+    setCreatingClientForServerId(null);
+    setCreatingExperimentTarget({ serverId, clientId });
+    setSelectedServerId(serverId);
+    setSelectedClientId(clientId);
+    setSelectedExperimentId(null);
+    setSelectedRunId(null);
+    setSelectedStepId(null);
   };
 
-  const handleExperimentCreated = (created: Experiment) => {
+  const handleExperimentCreated = (created: Experiment, initialRun?: Run) => {
     const parentClient = clients.find((c) => c.id === created.clientId) ?? null;
-    const serverId = parentClient?.serverId ?? newExperimentTarget?.serverId ?? selectedServerId;
+    const serverId =
+      parentClient?.serverId ?? creatingExperimentTarget?.serverId ?? selectedServerId;
 
     setExperiments((prev) =>
       prev.some((existing) => existing.id === created.id)
         ? prev.map((existing) => (existing.id === created.id ? created : existing))
         : [...prev, created],
     );
-    setNewExperimentTarget(null);
+    setCreatingExperimentTarget(null);
 
     if (serverId) {
-      handleSelectExperiment(serverId, created.clientId, created.id);
+      setActiveView('experiment');
+      setIsCreatingServer(false);
+      setCreatingClientForServerId(null);
+      setSelectedServerId(serverId);
+      setSelectedClientId(created.clientId);
+      setSelectedExperimentId(created.id);
+      if (initialRun) {
+        handleSelectRun(initialRun.id, initialRun);
+        setSelectedStepId(getDefaultSelectedTarget(initialRun));
+      } else {
+        setSelectedRunId(null);
+        setSelectedStepId(null);
+      }
     }
   };
 
@@ -386,7 +402,7 @@ export function App() {
     activeView === 'experiment' &&
     selectedServer !== null &&
     selectedClient !== null &&
-    selectedExperiment !== null;
+    (creatingExperimentTarget !== null || selectedExperiment !== null);
 
   const isServerViewActive =
     !loadingWorkspace && activeView === 'server' && (isCreatingServer || selectedServer !== null);
@@ -421,11 +437,12 @@ export function App() {
         onSelectView={(view) => {
           setIsCreatingServer(false);
           setCreatingClientForServerId(null);
+          setCreatingExperimentTarget(null);
           setActiveView(view);
         }}
       />
 
-      {isExperimentViewActive && selectedServer && selectedClient && selectedExperiment ? (
+      {isExperimentViewActive && selectedServer && selectedClient ? (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {workspaceError ? (
             <div className="shrink-0 px-5 pt-4">
@@ -435,23 +452,48 @@ export function App() {
             </div>
           ) : null}
 
-          <ExperimentWorkspacePanel
-            key={selectedExperiment.id}
-            server={selectedServer}
-            client={selectedClient}
-            experiment={selectedExperiment}
-            runs={runs}
-            selectedRun={selectedRun}
-            selectedStepId={selectedStepId}
-            onSelectServer={() => handleSelectServer(selectedServer.id)}
-            onSelectClient={() => handleSelectClient(selectedServer.id, selectedClient.id)}
-            onSelectRun={handleSelectRun}
-            onSelectStep={setSelectedStepId}
-            onRunsChanged={() => loadRunsForExperiment(selectedExperiment.id)}
-            onExperimentCreated={handleExperimentCreated}
-            onExperimentChanged={handleExperimentChanged}
-            onExperimentDeleted={handleExperimentDeleted}
-          />
+          {creatingExperimentTarget ? (
+            <ExperimentWorkspacePanel
+              key={`new-experiment-${creatingExperimentTarget.clientId}`}
+              server={selectedServer}
+              client={selectedClient}
+              experiment={null}
+              defaultName={creatingExperimentDefaultName}
+              runs={[]}
+              selectedRun={null}
+              selectedStepId={null}
+              onSelectServer={() => handleSelectServer(selectedServer.id)}
+              onSelectClient={() => handleSelectClient(selectedServer.id, selectedClient.id)}
+              onSelectRun={handleSelectRun}
+              onSelectStep={setSelectedStepId}
+              onRunsChanged={() => undefined}
+              onExperimentCreated={handleExperimentCreated}
+              onExperimentChanged={handleExperimentChanged}
+              onExperimentDeleted={handleExperimentDeleted}
+              onCancelCreate={() => {
+                setCreatingExperimentTarget(null);
+                setActiveView('client');
+              }}
+            />
+          ) : selectedExperiment ? (
+            <ExperimentWorkspacePanel
+              key={selectedExperiment.id}
+              server={selectedServer}
+              client={selectedClient}
+              experiment={selectedExperiment}
+              runs={runs}
+              selectedRun={selectedRun}
+              selectedStepId={selectedStepId}
+              onSelectServer={() => handleSelectServer(selectedServer.id)}
+              onSelectClient={() => handleSelectClient(selectedServer.id, selectedClient.id)}
+              onSelectRun={handleSelectRun}
+              onSelectStep={setSelectedStepId}
+              onRunsChanged={() => loadRunsForExperiment(selectedExperiment.id)}
+              onExperimentCreated={handleExperimentCreated}
+              onExperimentChanged={handleExperimentChanged}
+              onExperimentDeleted={handleExperimentDeleted}
+            />
+          ) : null}
         </main>
       ) : isServerViewActive ? (
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -578,15 +620,6 @@ export function App() {
           )}
         </main>
       )}
-
-      <NewExperimentModal
-        open={newExperimentTarget !== null}
-        server={modalServer}
-        client={modalClient}
-        defaultName={modalDefaultExperimentName}
-        onCreated={handleExperimentCreated}
-        onCancel={() => setNewExperimentTarget(null)}
-      />
     </div>
   );
 }

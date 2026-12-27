@@ -7,7 +7,7 @@ import { EmptyState } from './components/EmptyState.js';
 import { JsonViewer } from './components/JsonViewer.js';
 import { StatusBadge } from './components/StatusBadge.js';
 import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel, NewExperimentModal } from './features/experiments/index.js';
+import { ExperimentWorkspacePanel } from './features/experiments/index.js';
 import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index.js';
 import { RunTimelinePanel } from './features/runs/index.js';
 import { ServerEditor } from './features/servers/index.js';
@@ -273,19 +273,28 @@ describe('renderer UI smoke rendering', () => {
     expect(settingsHtml).toContain('Export JSON');
     expect(settingsHtml).toContain('Import Workspace');
 
-    const modalHtml = renderToStaticMarkup(
-      <NewExperimentModal
-        open={true}
+    const expCreateHtml = renderToStaticMarkup(
+      <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
+        experiment={null}
         defaultName="New Experiment"
-        onCreated={vi.fn()}
-        onCancel={vi.fn()}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
+        onExperimentChanged={vi.fn()}
+        onExperimentDeleted={vi.fn()}
+        onCancelCreate={vi.fn()}
       />,
     );
-    expect(modalHtml).toContain('Auth Code + PKCE');
-    expect(modalHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
-    expect(modalHtml).toContain('Blank Experiment');
+    expect(expCreateHtml).toContain('Auth Code + PKCE');
+    expect(expCreateHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
+    expect(expCreateHtml).toContain('Create Experiment');
+    expect(expCreateHtml).toContain('Create &amp; Run');
 
     const expSummaryHtml = renderToStaticMarkup(
       <ExperimentWorkspacePanel

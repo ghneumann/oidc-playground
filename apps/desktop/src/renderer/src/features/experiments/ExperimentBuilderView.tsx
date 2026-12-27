@@ -4,12 +4,12 @@ import type {
   ExperimentStep,
   StepType,
 } from '@oidc-playground/shared';
-import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Trash2 } from 'lucide-react';
 import { type FormEvent, useId } from 'react';
 import { NoticeBanner } from '../../components/NoticeBanner.js';
 import { AddStepDropdown } from './AddStepDropdown.js';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
-import { getPriorStepOptions } from './step-utils.js';
+import { STARTER_TEMPLATES, type StarterTemplateId, getPriorStepOptions } from './step-utils.js';
 
 export interface ExperimentBuilderViewProps {
   formId: string;
@@ -26,10 +26,12 @@ export interface ExperimentBuilderViewProps {
   onDescriptionChange: (value: string) => void;
   onDefaultExecutionModeChange: (value: ExecutionMode) => void;
   onSave: (event: FormEvent) => void;
+  onApplyTemplate: (templateId: StarterTemplateId) => void;
   onAddStep: (type: StepType) => void;
   onMoveStep: (index: number, direction: 'up' | 'down') => void;
   onDuplicateStep: (index: number) => void;
   onRemoveStep: (index: number) => void;
+  onClearSteps: () => void;
   onUpdateStep: (index: number, updater: (step: ExperimentStep) => ExperimentStep) => void;
   onToggleStepExpanded: (stepId: string) => void;
   onSetAllStepsExpanded: (expanded: boolean) => void;
@@ -50,10 +52,12 @@ export function ExperimentBuilderView({
   onDescriptionChange,
   onDefaultExecutionModeChange,
   onSave,
+  onApplyTemplate,
   onAddStep,
   onMoveStep,
   onDuplicateStep,
   onRemoveStep,
+  onClearSteps,
   onUpdateStep,
   onToggleStepExpanded,
   onSetAllStepsExpanded,
@@ -140,23 +144,35 @@ export function ExperimentBuilderView({
                 {steps.length} {steps.length === 1 ? 'step' : 'steps'}
               </span>
               {steps.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onSetAllStepsExpanded(!allExpanded)}
-                  className="ml-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-slate-900 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
-                >
-                  {allExpanded ? (
-                    <>
-                      <ChevronsDownUp className="h-3 w-3" aria-hidden="true" />
-                      <span>Collapse all</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronsUpDown className="h-3 w-3" aria-hidden="true" />
-                      <span>Expand all</span>
-                    </>
-                  )}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSetAllStepsExpanded(!allExpanded)}
+                    className="ml-1 inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-slate-900 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    {allExpanded ? (
+                      <>
+                        <ChevronsDownUp className="h-3 w-3" aria-hidden="true" />
+                        <span>Collapse all</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronsUpDown className="h-3 w-3" aria-hidden="true" />
+                        <span>Expand all</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onClearSteps}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    <span>Clear all</span>
+                  </button>
+                </>
               ) : null}
             </div>
 
@@ -164,12 +180,48 @@ export function ExperimentBuilderView({
           </div>
 
           {steps.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 px-6 py-10 text-center">
-              <p className="text-sm font-medium text-slate-200">No steps in this pipeline yet</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Add one or more OIDC steps to compose your flow.
-              </p>
-              <div className="mt-4 flex justify-center">
+            <div className="space-y-5 rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-6">
+              <div className="text-center">
+                <p className="text-sm font-medium text-slate-200">No steps in this pipeline yet</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Pick a starter template below or add steps manually.
+                </p>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {STARTER_TEMPLATES.filter((template) => template.stepTypes.length > 0).map(
+                  (template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onApplyTemplate(template.id)}
+                      className="group flex flex-col rounded-lg border border-slate-800 bg-slate-950/70 p-4 text-left transition hover:border-sky-500/60 hover:bg-slate-900/90 focus-visible:outline-2 focus-visible:outline-sky-400 disabled:opacity-50"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-100 group-hover:text-sky-200">
+                          {template.name}
+                        </span>
+                        <span className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                          {template.stepTypes.length}{' '}
+                          {template.stepTypes.length === 1 ? 'step' : 'steps'}
+                        </span>
+                      </div>
+                      <span className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                        {template.description}
+                      </span>
+                    </button>
+                  ),
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-slate-800/80" aria-hidden="true" />
+                <span className="text-[11px] text-slate-500">or build from scratch</span>
+                <div className="h-px flex-1 bg-slate-800/80" aria-hidden="true" />
+              </div>
+
+              <div className="flex justify-center">
                 <AddStepDropdown
                   disabled={busy}
                   align="center"

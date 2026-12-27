@@ -5,7 +5,6 @@ import { AddStepDropdown } from './AddStepDropdown.js';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
 import { ExperimentHeader } from './ExperimentHeader.js';
 import { ExperimentWorkspacePanel } from './ExperimentWorkspacePanel.js';
-import { NewExperimentModal, shouldDismissBackdropClick } from './NewExperimentModal.js';
 import { ValueSourceField } from './ValueSourceField.js';
 import {
   applyAuthorizeOpenModeToSteps,
@@ -299,55 +298,36 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(omitHtml).toContain('omitted');
   });
 
-  it('renders NewExperimentModal with all 3 visual starter template cards and step chips', () => {
-    const closedHtml = renderToStaticMarkup(
-      <NewExperimentModal
-        open={false}
+  it('renders ExperimentWorkspacePanel in create mode with ephemeral starter templates when empty', () => {
+    const createHtml = renderToStaticMarkup(
+      <ExperimentWorkspacePanel
         server={SAMPLE_SERVER}
         client={SAMPLE_CLIENT}
-        defaultName="New Experiment"
-        onCreated={vi.fn()}
-        onCancel={vi.fn()}
-      />,
-    );
-    expect(closedHtml).toBe('');
-
-    const openHtml = renderToStaticMarkup(
-      <NewExperimentModal
-        open={true}
-        server={SAMPLE_SERVER}
-        client={SAMPLE_CLIENT}
+        experiment={null}
         defaultName="PKCE Flow Test"
-        onCreated={vi.fn()}
-        onCancel={vi.fn()}
+        runs={[]}
+        selectedRun={null}
+        selectedStepId={null}
+        onSelectRun={vi.fn()}
+        onSelectStep={vi.fn()}
+        onRunsChanged={vi.fn()}
+        onExperimentCreated={vi.fn()}
+        onExperimentChanged={vi.fn()}
+        onExperimentDeleted={vi.fn()}
+        onCancelCreate={vi.fn()}
       />,
     );
-    expect(openHtml).toContain('<dialog');
-    expect(openHtml).toContain('New Experiment');
-    expect(openHtml).toContain('PKCE Flow Test');
-    expect(openHtml).toContain('Auth Code + PKCE');
-    expect(openHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
-    expect(openHtml).toContain('Blank Experiment');
-    expect(openHtml).toContain('Authorize');
-    expect(openHtml).toContain('Token Exchange');
-    expect(openHtml).toContain('UserInfo');
-    expect(openHtml).toContain('Token Refresh');
-    expect(openHtml).toContain('Create Experiment');
-    expect(openHtml).toContain('type="radio"');
-    expect(openHtml).toContain('class="sr-only"');
-    expect(openHtml).not.toContain('visually-hidden');
-    expect(openHtml).toContain('focus-within:ring-2');
-  });
-
-  it('evaluates shouldDismissBackdropClick accurately for backdrop click vs inside-drag vs busy', () => {
-    // Click started and ended on backdrop while not busy -> dismiss
-    expect(shouldDismissBackdropClick(true, true, false)).toBe(true);
-    // Drag started inside modal and released on backdrop -> do not dismiss
-    expect(shouldDismissBackdropClick(false, true, false)).toBe(false);
-    // Click started and ended on backdrop while submitting (busy) -> do not dismiss
-    expect(shouldDismissBackdropClick(true, true, true)).toBe(false);
-    // Click started on backdrop and released inside modal -> do not dismiss
-    expect(shouldDismissBackdropClick(true, false, false)).toBe(false);
+    expect(createHtml).toContain('PKCE Flow Test');
+    expect(createHtml).toContain('New');
+    expect(createHtml).toContain('Create Experiment');
+    expect(createHtml).toContain('Create &amp; Run');
+    expect(createHtml).toContain('Cancel');
+    expect(createHtml).toContain('Auth Code + PKCE');
+    expect(createHtml).toContain('Auth Code + PKCE + UserInfo + Refresh');
+    expect(createHtml).toContain('2 steps');
+    expect(createHtml).toContain('4 steps');
+    expect(createHtml).toContain('Add First Step');
+    expect(createHtml).not.toContain('Blank Experiment');
   });
 
   it('renders ExperimentHeader in summary and edit modes cleanly', () => {

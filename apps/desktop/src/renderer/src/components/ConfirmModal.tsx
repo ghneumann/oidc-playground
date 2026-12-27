@@ -1,6 +1,14 @@
 import { AlertTriangle } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef } from 'react';
 
+export function shouldDismissBackdropClick(
+  startedOnBackdrop: boolean,
+  isBackdropTarget: boolean,
+  busy: boolean,
+): boolean {
+  return startedOnBackdrop && isBackdropTarget && !busy;
+}
+
 export interface ConfirmModalProps {
   open: boolean;
   title: string;

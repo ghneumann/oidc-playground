@@ -24,6 +24,7 @@ export interface ExperimentHeaderProps {
   experimentName: string;
   defaultExecutionMode: ExecutionMode;
   mode: ExperimentViewMode;
+  isCreateMode?: boolean;
   formId?: string;
   isDirty?: boolean;
   saving?: boolean;
@@ -59,6 +60,7 @@ export function ExperimentHeader({
   experimentName,
   defaultExecutionMode,
   mode,
+  isCreateMode = false,
   formId,
   isDirty = false,
   saving = false,
@@ -154,11 +156,11 @@ export function ExperimentHeader({
       <PageHeader
         icon={<FlaskConical className="h-4 w-4 text-sky-400" aria-hidden="true" />}
         breadcrumbs={breadcrumbs}
-        title={experimentName}
+        title={isCreateMode ? experimentName.trim() || 'New Experiment' : experimentName}
         badges={
           <>
-            <StatusBadge tone="info" label="Editing" />
-            {isDirty ? <StatusBadge tone="warning" label="Unsaved" /> : null}
+            <StatusBadge tone="info" label={isCreateMode ? 'New' : 'Editing'} />
+            {!isCreateMode && isDirty ? <StatusBadge tone="warning" label="Unsaved" /> : null}
           </>
         }
         actions={
@@ -175,11 +177,19 @@ export function ExperimentHeader({
             <button
               type="submit"
               form={formId}
-              disabled={isBusy || !isDirty}
+              disabled={isBusy || (!isCreateMode && !isDirty)}
               className="inline-flex items-center gap-1.5 rounded-md border border-sky-500 bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{saving ? 'Saving…' : 'Save'}</span>
+              <span>
+                {saving
+                  ? isCreateMode
+                    ? 'Creating…'
+                    : 'Saving…'
+                  : isCreateMode
+                    ? 'Create Experiment'
+                    : 'Save'}
+              </span>
             </button>
 
             <button
@@ -189,7 +199,9 @@ export function ExperimentHeader({
               className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500 bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {renderLaunchIcon(primaryKind)}
-              <span>{launchingMode !== null ? 'Running…' : 'Save & Run'}</span>
+              <span>
+                {launchingMode !== null ? 'Running…' : isCreateMode ? 'Create & Run' : 'Save & Run'}
+              </span>
             </button>
           </>
         }
