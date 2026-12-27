@@ -1,6 +1,5 @@
-import type { ClientDTO, Experiment, KeychainStatus, Server } from '@oidc-playground/shared';
+import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
 import {
-  AlertTriangle,
   AppWindow,
   ChevronDown,
   ChevronLeft,
@@ -9,7 +8,6 @@ import {
   FlaskConical,
   FolderTree,
   Globe,
-  KeyRound,
   KeySquare,
   Plus,
   Search,
@@ -31,7 +29,6 @@ export interface WorkspaceSidebarProps {
   servers: Server[];
   clients: ClientDTO[];
   experiments: Experiment[];
-  keychainStatus: KeychainStatus | null;
   activeView: ActiveWorkspaceView;
   selectedServerId: string | null;
   selectedClientId: string | null;
@@ -54,7 +51,6 @@ export function WorkspaceSidebar({
   servers,
   clients,
   experiments,
-  keychainStatus,
   activeView,
   selectedServerId,
   selectedClientId,
@@ -498,43 +494,6 @@ export function WorkspaceSidebar({
             <Settings className="h-4 w-4" aria-hidden="true" />
           </button>
         </nav>
-
-        <div className="flex w-full shrink-0 justify-center border-t border-slate-800 py-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setFlyoutOpen(false);
-              onSelectView('settings');
-            }}
-            aria-label={
-              keychainStatus === null
-                ? 'Checking OS keyring status'
-                : keychainStatus.available
-                  ? 'OS Keyring Active'
-                  : 'Keyring Unavailable'
-            }
-            title={
-              keychainStatus === null
-                ? 'Checking keyring…'
-                : keychainStatus.available
-                  ? `OS Keyring Active${keychainStatus.backend ? ` (${keychainStatus.backend})` : ''}`
-                  : 'Keyring Unavailable'
-            }
-            className={`flex h-8 w-8 items-center justify-center rounded-md border transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              keychainStatus === null
-                ? 'border-slate-800 bg-slate-900 text-slate-400'
-                : keychainStatus.available
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
-                  : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15'
-            }`}
-          >
-            {keychainStatus?.available ? (
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </button>
-        </div>
       </aside>
     );
   }
@@ -745,38 +704,6 @@ export function WorkspaceSidebar({
         >
           <Settings className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
           <span>Settings / Export-Import</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectView('settings')}
-          className={`mt-1.5 flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-sky-400 ${
-            keychainStatus === null
-              ? 'border-slate-800 bg-slate-900 text-slate-400'
-              : keychainStatus.available
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/15'
-                : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15'
-          }`}
-        >
-          <span className="flex items-center gap-1.5">
-            {keychainStatus?.available ? (
-              <KeyRound className="h-3 w-3 shrink-0" aria-hidden="true" />
-            ) : (
-              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
-            )}
-            <span>
-              {keychainStatus === null
-                ? 'Checking keyring…'
-                : keychainStatus.available
-                  ? 'OS Keyring Active'
-                  : 'Keyring Unavailable'}
-            </span>
-          </span>
-          {keychainStatus?.backend ? (
-            <span className="truncate font-mono text-[10px] opacity-80">
-              {keychainStatus.backend}
-            </span>
-          ) : null}
         </button>
       </nav>
     </aside>

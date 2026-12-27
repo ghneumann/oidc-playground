@@ -122,7 +122,6 @@ describe('renderer UI smoke rendering', () => {
         servers={[SAMPLE_SERVER]}
         clients={[SAMPLE_CLIENT]}
         experiments={[SAMPLE_EXPERIMENT]}
-        keychainStatus={KEYCHAIN_UNAVAILABLE}
         activeView="server"
         selectedServerId={SAMPLE_SERVER.id}
         selectedClientId={null}
@@ -149,7 +148,7 @@ describe('renderer UI smoke rendering', () => {
     expect(expandedHtml).toContain('Local Mock IdP');
     expect(expandedHtml).toContain('Confidential Client');
     expect(expandedHtml).toContain('Auth Code + PKCE');
-    expect(expandedHtml).toContain('Keyring Unavailable');
+    expect(expandedHtml).not.toContain('Keyring Unavailable');
 
     const selectorHtml = renderToStaticMarkup(
       <ServerSelectorDialog
@@ -173,7 +172,6 @@ describe('renderer UI smoke rendering', () => {
         servers={[SAMPLE_SERVER]}
         clients={[SAMPLE_CLIENT]}
         experiments={[SAMPLE_EXPERIMENT]}
-        keychainStatus={KEYCHAIN_UNAVAILABLE}
         activeView="experiment"
         selectedServerId={SAMPLE_SERVER.id}
         selectedClientId={SAMPLE_CLIENT.id}

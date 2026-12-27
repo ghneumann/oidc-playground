@@ -669,14 +669,14 @@ export function ClientEditor({
                       </div>
                       <label
                         htmlFor={plaintextOptInId}
-                        className="flex cursor-pointer items-start gap-2 text-xs text-amber-100"
+                        className="flex cursor-pointer items-center gap-2 text-xs text-amber-100"
                       >
                         <input
                           id={plaintextOptInId}
                           type="checkbox"
                           checked={allowPlaintextOptIn}
                           onChange={(e) => setAllowPlaintextOptIn(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 rounded border-amber-500/50 bg-slate-900 accent-amber-500"
+                          className="h-4 w-4 shrink-0 rounded border-amber-500/50 bg-slate-900 accent-amber-500"
                         />
                         <span>
                           I understand OS keyring encryption is unavailable and explicitly opt in to

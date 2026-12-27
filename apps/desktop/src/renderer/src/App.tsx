@@ -429,7 +429,6 @@ export function App() {
         servers={servers}
         clients={clients}
         experiments={experiments}
-        keychainStatus={keychainStatus}
         activeView={activeView}
         selectedServerId={selectedServerId}
         selectedClientId={selectedClientId}
