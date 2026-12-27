@@ -8,11 +8,13 @@ import {
   type IpcInvokeMap,
   type IpcRequestArgs,
   type RunUpdatedEvent,
+  type ServerUpdatedEvent,
 } from '@oidc-playground/shared';
 import { type IpcRendererEvent, contextBridge, ipcRenderer } from 'electron';
 
 export interface OidcApi extends IpcContract {
   onRunUpdated(listener: (payload: RunUpdatedEvent) => void): () => void;
+  onServerUpdated(listener: (payload: ServerUpdatedEvent) => void): () => void;
 }
 
 const ALLOWED_INVOKE_CHANNELS = new Set<string>(IPC_INVOKE_CHANNELS);
@@ -57,6 +59,9 @@ const oidcApi: OidcApi = {
   on,
   onRunUpdated(listener) {
     return on('run:updated', listener);
+  },
+  onServerUpdated(listener) {
+    return on('server:updated', listener);
   },
 };
 

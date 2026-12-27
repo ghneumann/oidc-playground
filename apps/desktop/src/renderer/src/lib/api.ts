@@ -20,7 +20,10 @@ import type {
   RunUpdatedEvent,
   Server,
   ServerCreateInput,
+  ServerPreviewDiscoveryInput,
+  ServerPreviewDiscoveryResult,
   ServerUpdateInput,
+  ServerUpdatedEvent,
   WorkspaceExport,
   WorkspaceImportOptions,
   WorkspaceImportResult,
@@ -28,6 +31,7 @@ import type {
 
 export interface OidcApiBridge extends IpcContract {
   onRunUpdated?: (listener: (payload: RunUpdatedEvent) => void) => () => void;
+  onServerUpdated?: (listener: (payload: ServerUpdatedEvent) => void) => () => void;
 }
 
 export interface OidcClientApi {
@@ -38,6 +42,7 @@ export interface OidcClientApi {
   updateServer(id: string, patch: ServerUpdateInput): Promise<Server>;
   deleteServer(id: string): Promise<void>;
   discoverServer(id: string): Promise<Server>;
+  previewServerDiscovery(input: ServerPreviewDiscoveryInput): Promise<ServerPreviewDiscoveryResult>;
   fetchServerJwks(id: string): Promise<Server>;
 
   // Clients
@@ -85,6 +90,7 @@ export interface OidcClientApi {
 
   // Push events
   onRunUpdated(listener: (payload: RunUpdatedEvent) => void): () => void;
+  onServerUpdated(listener: (payload: ServerUpdatedEvent) => void): () => void;
 }
 
 function defaultResolveBridge(): OidcApiBridge {
@@ -114,6 +120,7 @@ export function createApiClient(
     updateServer: (id, patch) => resolveBridge().invoke('servers:update', { id, patch }),
     deleteServer: (id) => resolveBridge().invoke('servers:delete', { id }),
     discoverServer: (id) => resolveBridge().invoke('servers:discover', { id }),
+    previewServerDiscovery: (input) => resolveBridge().invoke('servers:previewDiscovery', input),
     fetchServerJwks: (id) => resolveBridge().invoke('servers:fetchJwks', { id }),
 
     // Clients
@@ -177,6 +184,13 @@ export function createApiClient(
         return bridge.onRunUpdated(listener);
       }
       return bridge.on('run:updated', listener);
+    },
+    onServerUpdated: (listener) => {
+      const bridge = resolveBridge();
+      if (typeof bridge.onServerUpdated === 'function') {
+        return bridge.onServerUpdated(listener);
+      }
+      return bridge.on('server:updated', listener);
     },
   };
 }

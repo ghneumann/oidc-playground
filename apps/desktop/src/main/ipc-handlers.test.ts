@@ -9,6 +9,7 @@ import {
   IPC_INVOKE_CHANNELS,
   REDACTED_SECRET_MARKER,
   type RunUpdatedEvent,
+  type ServerUpdatedEvent,
 } from '@oidc-playground/shared';
 import { createWorkspaceStorage } from '@oidc-playground/storage';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +32,7 @@ describe('IPC handlers & Electron security invariants', () => {
     fetchJwks?: Parameters<typeof createIpcHandlers>[0]['fetchJwks'];
     startCallbackServer?: ConstructorParameters<typeof FlowRunner>[0]['startCallbackServer'];
     onRunUpdated?: (event: RunUpdatedEvent) => void;
+    onServerUpdated?: (event: ServerUpdatedEvent) => void;
   }) {
     const workspaceDir = await mkdtemp(path.join(tmpdir(), 'oidc-ipc-handlers-'));
     tempDirs.push(workspaceDir);
@@ -69,6 +71,7 @@ describe('IPC handlers & Electron security invariants', () => {
       system: { openExternal, copyToClipboard },
       fetchDiscovery: options?.fetchDiscovery,
       fetchJwks: options?.fetchJwks,
+      onServerUpdated: options?.onServerUpdated,
     });
 
     return { storage, flowRunner, secretBridge, handlers, openExternal, copyToClipboard };
@@ -271,7 +274,8 @@ describe('IPC handlers & Electron security invariants', () => {
       },
     }));
 
-    const { handlers } = await setupHarness({ fetchDiscovery, fetchJwks });
+    const onServerUpdated = vi.fn();
+    const { handlers } = await setupHarness({ fetchDiscovery, fetchJwks, onServerUpdated });
 
     const server = await handlers['servers:create']({
       name: 'RS256 IdP',
@@ -329,13 +333,190 @@ describe('IPC handlers & Electron security invariants', () => {
       allowInsecureTls: true,
     });
 
-    // Cached JWKS should now be persisted on disk
+    // Cached JWKS should now be persisted on disk and server:updated emitted
     const updatedServer = await handlers['servers:get']({ id: server.id });
     expect(updatedServer?.jwksJson?.keys).toHaveLength(1);
+    expect(onServerUpdated).toHaveBeenCalledTimes(1);
+    expect(onServerUpdated).toHaveBeenCalledWith({ server: updatedServer });
+
+    // Re-inspecting with valid cached JWKS does NOT refetch or emit server:updated again
+    const cachedInspection = await handlers['inspector:inspectJwt']({
+      token: idToken,
+      tokenKind: 'id_token',
+      serverId: server.id,
+      clientId: client.id,
+      expectedNonce: 'nonce-abc',
+    });
+    expect(cachedInspection.signatureVerified).toBe(true);
+    expect(fetchJwks).toHaveBeenCalledTimes(1);
+    expect(onServerUpdated).toHaveBeenCalledTimes(1);
 
     // Explicit servers:fetchJwks updates jwksFetchedAt
     const fetchedJwksServer = await handlers['servers:fetchJwks']({ id: server.id });
     expect(fetchedJwksServer.jwksJson?.keys).toHaveLength(1);
+  });
+
+  it('supports stateless servers:previewDiscovery with per-request TLS forwarding and no storage mutation', async () => {
+    const issuer = 'https://preview.example.com';
+    const fetchedAt = '2026-12-27T12:00:00.000Z';
+    const discoveryDoc = {
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      jwks_uri: `${issuer}/jwks`,
+    };
+    const fetchDiscovery = vi.fn(async (targetIssuer: string) => ({
+      discoveryUrl: `${targetIssuer}/.well-known/openid-configuration`,
+      document: discoveryDoc,
+      fetchedAt,
+      trace: {
+        method: 'GET',
+        url: `${targetIssuer}/.well-known/openid-configuration`,
+        requestHeaders: {},
+        requestBody: null,
+        responseStatus: 200,
+        responseHeaders: {},
+        responseBody: '{}',
+        durationMs: 1,
+        createdAt: fetchedAt,
+      },
+    }));
+
+    const originalTlsEnv = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    const { handlers } = await setupHarness({ fetchDiscovery });
+
+    const defaultResult = await handlers['servers:previewDiscovery']({
+      issuerUrl: issuer,
+    });
+    expect(defaultResult).toEqual({
+      discoveryUrl: `${issuer}/.well-known/openid-configuration`,
+      document: discoveryDoc,
+      fetchedAt,
+    });
+    expect(fetchDiscovery).toHaveBeenCalledWith(issuer, { allowInsecureTls: false });
+
+    const insecureResult = await handlers['servers:previewDiscovery']({
+      issuerUrl: issuer,
+      allowInsecureTls: true,
+    });
+    expect(insecureResult.document).toEqual(discoveryDoc);
+    expect(fetchDiscovery).toHaveBeenCalledWith(issuer, { allowInsecureTls: true });
+
+    // No server created or modified in storage; global TLS env untouched
+    expect(await handlers['servers:list'](undefined)).toEqual([]);
+    expect(process.env.NODE_TLS_REJECT_UNAUTHORIZED).toBe(originalTlsEnv);
+
+    // Rejects invalid inputs strictly
+    await expect(
+      handlers['servers:previewDiscovery']({ issuerUrl: 'ftp://bad.example.com' }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(
+      handlers['servers:previewDiscovery']({ issuerUrl: issuer, extra: true }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+  });
+
+  it('never implicitly calls fetchDiscovery in inspector:inspectJwt and emits server:updated on kid rotation', async () => {
+    const createRsaKey = (kid: string) => {
+      const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = {
+        ...(publicKey.export({ format: 'jwk' }) as Record<string, unknown>),
+        kty: 'RSA',
+        kid,
+        use: 'sig',
+        alg: 'RS256',
+      };
+      return { privateKey, jwk };
+    };
+    const signToken = (privateKey: ReturnType<typeof createRsaKey>['privateKey'], kid: string) => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid })).toString('base64url');
+      const payload = Buffer.from(
+        JSON.stringify({
+          iss: 'https://no-discovery.example.com',
+          sub: 'u1',
+          iat: nowSec,
+          exp: nowSec + 600,
+        }),
+      ).toString('base64url');
+      const input = `${header}.${payload}`;
+      const sig = createSign('RSA-SHA256')
+        .update(input)
+        .end()
+        .sign(privateKey)
+        .toString('base64url');
+      return `${input}.${sig}`;
+    };
+
+    const key1 = createRsaKey('kid-1');
+    const key2 = createRsaKey('kid-2');
+    const issuer = 'https://no-discovery.example.com';
+
+    const fetchDiscovery = vi.fn();
+    const fetchJwks = vi.fn(async () => ({
+      jwksUri: `${issuer}/override-jwks`,
+      document: { keys: [key1.jwk, key2.jwk] },
+      fetchedAt: new Date().toISOString(),
+      trace: {
+        method: 'GET',
+        url: `${issuer}/override-jwks`,
+        requestHeaders: {},
+        requestBody: null,
+        responseStatus: 200,
+        responseHeaders: {},
+        responseBody: '{}',
+        durationMs: 1,
+        createdAt: new Date().toISOString(),
+      },
+    }));
+    const onServerUpdated = vi.fn();
+
+    const { handlers } = await setupHarness({ fetchDiscovery, fetchJwks, onServerUpdated });
+
+    // Server without discoveryJson or jwks_uri override
+    const unconfiguredServer = await handlers['servers:create']({
+      name: 'No Discovery Server',
+      issuerUrl: issuer,
+    });
+    const skippedInspection = await handlers['inspector:inspectJwt']({
+      token: signToken(key1.privateKey, 'kid-1'),
+      tokenKind: 'id_token',
+      serverId: unconfiguredServer.id,
+    });
+
+    expect(fetchDiscovery).not.toHaveBeenCalled();
+    expect(fetchJwks).not.toHaveBeenCalled();
+    expect(onServerUpdated).not.toHaveBeenCalled();
+    expect(skippedInspection.signatureVerified).toBeNull();
+    const sigCheck = skippedInspection.checks.find((c) => c.claim === 'signature');
+    expect(sigCheck?.status).toBe('skipped');
+    expect(sigCheck?.message).toContain('OIDC Discovery');
+    expect(sigCheck?.message).toContain('jwks_uri');
+
+    // Server with jwks_uri override (no discoveryJson): auto-fetches JWKS and refreshes on kid rotation without calling fetchDiscovery
+    const overrideServer = await handlers['servers:create']({
+      name: 'Override JWKS Server',
+      issuerUrl: issuer,
+      endpointsOverride: { jwks_uri: `${issuer}/override-jwks` },
+    });
+    await handlers['servers:update']({
+      id: overrideServer.id,
+      patch: {
+        jwksJson: { keys: [key1.jwk] },
+        jwksFetchedAt: new Date().toISOString(),
+      },
+    });
+
+    const rotatedInspection = await handlers['inspector:inspectJwt']({
+      token: signToken(key2.privateKey, 'kid-2'),
+      tokenKind: 'id_token',
+      serverId: overrideServer.id,
+    });
+    expect(fetchDiscovery).not.toHaveBeenCalled();
+    expect(fetchJwks).toHaveBeenCalledTimes(1);
+    expect(rotatedInspection.signatureVerified).toBe(true);
+    expect(onServerUpdated).toHaveBeenCalledTimes(1);
+    expect(onServerUpdated.mock.calls[0]?.[0]?.server.id).toBe(overrideServer.id);
+    expect(onServerUpdated.mock.calls[0]?.[0]?.server.jwksJson?.keys).toHaveLength(2);
   });
 
   it('wires experiments, runs, and workspace export/import channels end-to-end', async () => {

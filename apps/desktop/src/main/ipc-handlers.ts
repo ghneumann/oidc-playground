@@ -14,6 +14,7 @@ import {
   type IpcInvokeMap,
   type JwksDocument,
   type JwtInspectionResult,
+  type ServerUpdatedEvent,
   clientCreateInputSchema,
   clientDtoSchema,
   clientRevealSecretResultSchema,
@@ -27,6 +28,8 @@ import {
   runStartInputSchema,
   runUpdatePendingStepInputSchema,
   serverCreateInputSchema,
+  serverPreviewDiscoveryInputSchema,
+  serverPreviewDiscoveryResultSchema,
   serverUpdateInputSchema,
   uuidSchema,
   workspaceExportSchema,
@@ -70,6 +73,7 @@ export interface IpcHandlerDependencies {
   ) => Promise<FetchDiscoveryResult>;
   fetchJwks?: (jwksUri: string, options?: DiscoveryFetchOptions) => Promise<FetchJwksResult>;
   inspectJwt?: (options: InspectJwtOptions) => Promise<JwtInspectionResult>;
+  onServerUpdated?: (event: ServerUpdatedEvent) => void;
 }
 
 export type IpcHandlerMap = {
@@ -238,6 +242,22 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
       return storage.servers.update(id, {
         discoveryJson: discovered.document,
         discoveryFetchedAt: discovered.fetchedAt,
+      });
+    },
+
+    'servers:previewDiscovery': async (rawRequest) => {
+      const input = parsePayload(
+        serverPreviewDiscoveryInputSchema,
+        rawRequest,
+        'servers:previewDiscovery',
+      );
+      const discovered = await fetchDiscovery(input.issuerUrl, {
+        allowInsecureTls: input.allowInsecureTls,
+      });
+      return serverPreviewDiscoveryResultSchema.parse({
+        discoveryUrl: discovered.discoveryUrl,
+        document: discovered.document,
+        fetchedAt: discovered.fetchedAt,
       });
     },
 
@@ -411,6 +431,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
       let expectedIssuer: string | undefined;
       let expectedClientId: string | undefined;
       let jwks: JwksDocument | null = null;
+      let missingJwksReason: string | undefined;
       let refreshJwks: (() => Promise<JwksDocument | null>) | undefined;
 
       if (input.serverId !== undefined) {
@@ -420,20 +441,13 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
         }
         expectedIssuer = server.discoveryJson?.issuer ?? server.issuerUrl;
         jwks = server.jwksJson;
+        const initialEndpoints = resolveEffectiveEndpoints(server);
+        if (!initialEndpoints.jwks_uri.url) {
+          missingJwksReason = `Server "${server.name}" has no jwks_uri configured. Fetch OIDC Discovery or configure a jwks_uri override to verify signatures.`;
+        }
         refreshJwks = async () => {
-          let latestServer = (await storage.servers.getById(server.id)) ?? server;
-          let endpoints = resolveEffectiveEndpoints(latestServer);
-
-          if (!endpoints.jwks_uri.url && latestServer.discoveryJson === null) {
-            const discovered = await fetchDiscovery(latestServer.issuerUrl, {
-              allowInsecureTls: latestServer.allowInsecureTls,
-            });
-            latestServer = await storage.servers.update(latestServer.id, {
-              discoveryJson: discovered.document,
-              discoveryFetchedAt: discovered.fetchedAt,
-            });
-            endpoints = resolveEffectiveEndpoints(latestServer);
-          }
+          const latestServer = (await storage.servers.getById(server.id)) ?? server;
+          const endpoints = resolveEffectiveEndpoints(latestServer);
 
           const jwksUri = endpoints.jwks_uri.url;
           if (!jwksUri) {
@@ -443,10 +457,11 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
           const fetched = await fetchJwks(jwksUri, {
             allowInsecureTls: latestServer.allowInsecureTls,
           });
-          await storage.servers.update(latestServer.id, {
+          const updatedServer = await storage.servers.update(latestServer.id, {
             jwksJson: fetched.document,
             jwksFetchedAt: fetched.fetchedAt,
           });
+          deps.onServerUpdated?.({ server: updatedServer });
           return fetched.document;
         };
       }
@@ -468,6 +483,7 @@ export function createIpcHandlers(deps: IpcHandlerDependencies): IpcHandlerMap {
         accessTokenForAtHash: input.accessTokenForAtHash,
         clockSkewSeconds: input.clockSkewSeconds,
         jwks,
+        missingJwksReason,
         refreshJwks,
       });
     },

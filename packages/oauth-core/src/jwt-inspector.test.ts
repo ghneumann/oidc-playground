@@ -294,7 +294,32 @@ describe('jwt-inspector', () => {
       now: nowSec * 1000,
     });
     expect(result.signatureVerified).toBeNull();
-    expect(result.checks.find((c) => c.claim === 'signature')?.status).toBe('skipped');
+    expect(result.checks.find((c) => c.claim === 'signature')).toEqual({
+      claim: 'signature',
+      status: 'skipped',
+      message: 'No JWKS provided for signature verification',
+    });
+
+    const customReasonResult = await inspectJwt({
+      token: jwt,
+      missingJwksReason: 'Fetch OIDC Discovery or configure a jwks_uri override.',
+      now: nowSec * 1000,
+    });
+    expect(customReasonResult.signatureVerified).toBeNull();
+    expect(customReasonResult.checks.find((c) => c.claim === 'signature')).toEqual({
+      claim: 'signature',
+      status: 'skipped',
+      message: 'Fetch OIDC Discovery or configure a jwks_uri override.',
+    });
+
+    const emptyReasonResult = await inspectJwt({
+      token: jwt,
+      missingJwksReason: '',
+      now: nowSec * 1000,
+    });
+    expect(emptyReasonResult.checks.find((c) => c.claim === 'signature')?.message).toBe(
+      'No JWKS provided for signature verification',
+    );
   });
 
   it('auto-fetches JWKS when missing, supports ES256, and validates azp & access_token aud warnings', async () => {

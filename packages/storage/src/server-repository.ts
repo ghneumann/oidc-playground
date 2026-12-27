@@ -6,6 +6,7 @@ import {
   type ServerCreateInput,
   type ServerRepository,
   type ServerUpdateInput,
+  resolveEffectiveEndpoints,
   serverCreateInputSchema,
   serverSchema,
   serverUpdateInputSchema,
@@ -53,13 +54,17 @@ export class FileServerRepository implements ServerRepository {
     }
 
     const now = new Date().toISOString();
+    const discoveryJson = parsed.data.discoveryJson ?? null;
+    const discoveryFetchedAt =
+      discoveryJson === null ? null : (parsed.data.discoveryFetchedAt ?? now);
+
     const server: Server = {
       schemaVersion: SCHEMA_VERSION,
       id: randomUUID(),
       name: parsed.data.name,
       issuerUrl: parsed.data.issuerUrl,
-      discoveryJson: null,
-      discoveryFetchedAt: null,
+      discoveryJson,
+      discoveryFetchedAt,
       endpointsOverride: parsed.data.endpointsOverride,
       jwksJson: null,
       jwksFetchedAt: null,
@@ -88,27 +93,69 @@ export class FileServerRepository implements ServerRepository {
       throw new StorageNotFoundError(`Server "${validId}" not found`, filePath);
     }
 
+    const now = new Date().toISOString();
+    const patch = parsed.data;
+    const nextIssuerUrl = patch.issuerUrl ?? existing.issuerUrl;
+    const issuerChanged = nextIssuerUrl !== existing.issuerUrl;
+
+    let nextDiscoveryJson = existing.discoveryJson;
+    let nextDiscoveryFetchedAt = existing.discoveryFetchedAt;
+
+    if (patch.discoveryJson !== undefined) {
+      nextDiscoveryJson = patch.discoveryJson;
+      if (patch.discoveryFetchedAt !== undefined) {
+        nextDiscoveryFetchedAt = patch.discoveryFetchedAt;
+      } else if (patch.discoveryJson === null) {
+        nextDiscoveryFetchedAt = null;
+      } else {
+        nextDiscoveryFetchedAt = now;
+      }
+    } else if (issuerChanged) {
+      nextDiscoveryJson = null;
+      nextDiscoveryFetchedAt = null;
+    } else if (patch.discoveryFetchedAt !== undefined) {
+      nextDiscoveryFetchedAt = patch.discoveryFetchedAt;
+    }
+
+    const nextEndpointsOverride = patch.endpointsOverride ?? existing.endpointsOverride;
+
+    const prevEffectiveJwksUri = resolveEffectiveEndpoints(existing).jwks_uri.url;
+    const nextEffectiveJwksUri = resolveEffectiveEndpoints({
+      discoveryJson: nextDiscoveryJson,
+      endpointsOverride: nextEndpointsOverride,
+    }).jwks_uri.url;
+    const jwksUriChanged = nextEffectiveJwksUri !== prevEffectiveJwksUri;
+
+    let nextJwksJson = existing.jwksJson;
+    let nextJwksFetchedAt = existing.jwksFetchedAt;
+
+    if (patch.jwksJson !== undefined) {
+      nextJwksJson = patch.jwksJson;
+      if (patch.jwksFetchedAt !== undefined) {
+        nextJwksFetchedAt = patch.jwksFetchedAt;
+      } else if (patch.jwksJson === null) {
+        nextJwksFetchedAt = null;
+      } else {
+        nextJwksFetchedAt = now;
+      }
+    } else if (jwksUriChanged) {
+      nextJwksJson = null;
+      nextJwksFetchedAt = null;
+    } else if (patch.jwksFetchedAt !== undefined) {
+      nextJwksFetchedAt = patch.jwksFetchedAt;
+    }
+
     const updated: Server = {
       ...existing,
-      ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
-      ...(parsed.data.issuerUrl !== undefined ? { issuerUrl: parsed.data.issuerUrl } : {}),
-      ...(parsed.data.discoveryJson !== undefined
-        ? { discoveryJson: parsed.data.discoveryJson }
-        : {}),
-      ...(parsed.data.discoveryFetchedAt !== undefined
-        ? { discoveryFetchedAt: parsed.data.discoveryFetchedAt }
-        : {}),
-      ...(parsed.data.endpointsOverride !== undefined
-        ? { endpointsOverride: parsed.data.endpointsOverride }
-        : {}),
-      ...(parsed.data.jwksJson !== undefined ? { jwksJson: parsed.data.jwksJson } : {}),
-      ...(parsed.data.jwksFetchedAt !== undefined
-        ? { jwksFetchedAt: parsed.data.jwksFetchedAt }
-        : {}),
-      ...(parsed.data.allowInsecureTls !== undefined
-        ? { allowInsecureTls: parsed.data.allowInsecureTls }
-        : {}),
-      updatedAt: new Date().toISOString(),
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      issuerUrl: nextIssuerUrl,
+      discoveryJson: nextDiscoveryJson,
+      discoveryFetchedAt: nextDiscoveryFetchedAt,
+      endpointsOverride: nextEndpointsOverride,
+      jwksJson: nextJwksJson,
+      jwksFetchedAt: nextJwksFetchedAt,
+      ...(patch.allowInsecureTls !== undefined ? { allowInsecureTls: patch.allowInsecureTls } : {}),
+      updatedAt: now,
     };
 
     return writeAtomicJson(filePath, serverSchema, updated);
