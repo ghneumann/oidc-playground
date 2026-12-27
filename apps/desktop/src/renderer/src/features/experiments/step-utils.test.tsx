@@ -1,10 +1,10 @@
-import type { ClientDTO, Experiment, Server } from '@oidc-playground/shared';
+import type { ClientDTO, Experiment, Run, Server } from '@oidc-playground/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { AddStepDropdown } from './AddStepDropdown.js';
 import { CollapsibleStepCard } from './CollapsibleStepCard.js';
 import { ExperimentHeader } from './ExperimentHeader.js';
-import { ExperimentWorkspacePanel } from './ExperimentWorkspacePanel.js';
+import { ExperimentWorkspacePanel, executeExperimentLaunch } from './ExperimentWorkspacePanel.js';
 import { ValueSourceField } from './ValueSourceField.js';
 import {
   applyAuthorizeOpenModeToSteps,
@@ -526,5 +526,122 @@ describe('Wave 4 Experiment UX SSR rendering', () => {
     expect(openHtml).toContain('UserInfo');
     expect(openHtml).toContain('Token Refresh');
     expect(openHtml).toContain('Exchange authorization code for ID, access, and refresh tokens.');
+  });
+
+  it('hands off Create & Run immediately after createExperiment without awaiting startRun', async () => {
+    const steps = applyStarterTemplate('auth_code_pkce', {
+      defaultScopes: SAMPLE_CLIENT.defaultScopes,
+    });
+    const createdExperiment: Experiment = {
+      schemaVersion: 1,
+      id: '33333333-3333-4333-8333-333333333333',
+      clientId: SAMPLE_CLIENT.id,
+      name: 'Created Flow',
+      description: '',
+      defaultExecutionMode: 'auto',
+      steps,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+
+    const callOrder: string[] = [];
+    const persistDraft = vi.fn(async (targetSteps) => {
+      callOrder.push('persist');
+      const authStep = targetSteps[0];
+      expect(authStep?.type).toBe('authorize');
+      if (authStep?.type === 'authorize') {
+        expect(authStep.config.openMode).toBe('system_browser');
+      }
+      return createdExperiment;
+    });
+    const onExperimentCreated = vi.fn((_exp, _opts) => {
+      callOrder.push('created');
+    });
+    const onBeforeStartRun = vi.fn();
+    const startRun = vi.fn();
+    const onRunStarted = vi.fn();
+    const onRunsChanged = vi.fn();
+
+    const result = await executeExperimentLaunch({
+      isCreateMode: true,
+      existingExperiment: null,
+      steps,
+      launchKind: 'browser',
+      needsPersist: () => true,
+      persistDraft,
+      onExperimentCreated,
+      onBeforeStartRun,
+      startRun,
+      onRunStarted,
+      onRunsChanged,
+    });
+
+    expect(result).toEqual({ handedOff: true, experiment: createdExperiment });
+    expect(callOrder).toEqual(['persist', 'created']);
+    expect(onExperimentCreated).toHaveBeenCalledWith(createdExperiment, {
+      autoLaunchKind: 'browser',
+    });
+    expect(onBeforeStartRun).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(onRunStarted).not.toHaveBeenCalled();
+    expect(onRunsChanged).not.toHaveBeenCalled();
+  });
+
+  it('switches to Summary before awaiting startRun and propagates startRun errors cleanly', async () => {
+    const steps = applyStarterTemplate('auth_code_pkce', {
+      defaultScopes: SAMPLE_CLIENT.defaultScopes,
+    });
+    const experiment: Experiment = {
+      schemaVersion: 1,
+      id: '44444444-4444-4444-8444-444444444444',
+      clientId: SAMPLE_CLIENT.id,
+      name: 'Saved Flow',
+      description: '',
+      defaultExecutionMode: 'auto',
+      steps,
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+
+    const callOrder: string[] = [];
+    let rejectStart!: (err: Error) => void;
+    const pendingStart = new Promise<Run>((_resolve, reject) => {
+      rejectStart = reject;
+    });
+
+    const onBeforeStartRun = vi.fn(() => {
+      callOrder.push('before_start');
+    });
+    const startRun = vi.fn(() => {
+      callOrder.push('start_called');
+      return pendingStart;
+    });
+    const onExperimentCreated = vi.fn();
+    const onRunStarted = vi.fn();
+    const onRunsChanged = vi.fn();
+
+    const launchPromise = executeExperimentLaunch({
+      isCreateMode: false,
+      existingExperiment: experiment,
+      steps,
+      launchKind: 'browser',
+      needsPersist: () => false,
+      persistDraft: vi.fn(),
+      onExperimentCreated,
+      onBeforeStartRun,
+      startRun,
+      onRunStarted,
+      onRunsChanged,
+    });
+
+    await Promise.resolve();
+    expect(callOrder).toEqual(['before_start', 'start_called']);
+    expect(onExperimentCreated).not.toHaveBeenCalled();
+
+    rejectStart(new Error('Callback port busy'));
+    await expect(launchPromise).rejects.toThrow('Callback port busy');
+    expect(onRunStarted).not.toHaveBeenCalled();
+    expect(onRunsChanged).not.toHaveBeenCalled();
+    expect(onExperimentCreated).not.toHaveBeenCalled();
   });
 });

@@ -34,6 +34,82 @@ import {
   validateExperimentDraft,
 } from './step-utils.js';
 
+export interface ExecuteExperimentLaunchInput {
+  isCreateMode: boolean;
+  existingExperiment: Experiment | null;
+  steps: ExperimentStep[];
+  launchKind: RunLaunchKind;
+  needsPersist: (targetSteps: ExperimentStep[]) => boolean;
+  persistDraft: (targetSteps: ExperimentStep[]) => Promise<Experiment>;
+  onExperimentCreated: (
+    experiment: Experiment,
+    options?: { autoLaunchKind?: RunLaunchKind },
+  ) => void;
+  onBeforeStartRun: (experiment: Experiment) => void;
+  startRun: (args: { experimentId: string; executionMode: ExecutionMode }) => Promise<Run>;
+  onRunStarted: (run: Run) => void;
+  onRunsChanged: () => void | Promise<void>;
+}
+
+export type ExecuteExperimentLaunchResult =
+  | { handedOff: true; experiment: Experiment }
+  | { handedOff: false; experiment: Experiment; run: Run };
+
+export async function executeExperimentLaunch(
+  input: ExecuteExperimentLaunchInput,
+): Promise<ExecuteExperimentLaunchResult> {
+  const {
+    isCreateMode,
+    existingExperiment,
+    steps,
+    launchKind,
+    needsPersist,
+    persistDraft,
+    onExperimentCreated,
+    onBeforeStartRun,
+    startRun,
+    onRunStarted,
+    onRunsChanged,
+  } = input;
+
+  let targetSteps = steps;
+  let forcedOpenMode: AuthorizeOpenMode | null = null;
+  if (launchKind === 'browser') {
+    forcedOpenMode = 'system_browser';
+  } else if (launchKind === 'copy_url') {
+    forcedOpenMode = 'copy_url';
+  }
+
+  if (forcedOpenMode !== null) {
+    targetSteps = applyAuthorizeOpenModeToSteps(steps, forcedOpenMode);
+  }
+
+  if (isCreateMode) {
+    const created = await persistDraft(targetSteps);
+    onExperimentCreated(created, { autoLaunchKind: launchKind });
+    return { handedOff: true, experiment: created };
+  }
+
+  const activeExperiment =
+    existingExperiment === null || needsPersist(targetSteps)
+      ? await persistDraft(targetSteps)
+      : existingExperiment;
+
+  const executionMode: ExecutionMode = launchKind === 'step_by_step' ? 'step_by_step' : 'auto';
+
+  onBeforeStartRun(activeExperiment);
+
+  const startedRun = await startRun({
+    experimentId: activeExperiment.id,
+    executionMode,
+  });
+
+  onRunStarted(startedRun);
+  await onRunsChanged();
+
+  return { handedOff: false, experiment: activeExperiment, run: startedRun };
+}
+
 export interface ExperimentWorkspacePanelProps {
   server: Server;
   client: ClientDTO;
@@ -43,12 +119,17 @@ export interface ExperimentWorkspacePanelProps {
   selectedRun: Run | null;
   selectedStepId: RunInspectionTarget;
   initialMode?: ExperimentViewMode;
+  pendingLaunchKind?: RunLaunchKind | null;
+  onPendingLaunchConsumed?: () => void;
   onSelectServer?: () => void;
   onSelectClient?: () => void;
   onSelectRun: (runId: string | null, liveRun?: Run) => void;
   onSelectStep: (stepId: RunInspectionTarget) => void;
   onRunsChanged: () => void | Promise<void>;
-  onExperimentCreated: (experiment: Experiment, initialRun?: Run) => void;
+  onExperimentCreated: (
+    experiment: Experiment,
+    options?: { autoLaunchKind?: RunLaunchKind },
+  ) => void;
   onExperimentChanged: (experiment: Experiment) => void;
   onExperimentDeleted: (experimentId: string) => void;
   onCancelCreate?: () => void;
@@ -63,6 +144,8 @@ export function ExperimentWorkspacePanel({
   selectedRun,
   selectedStepId,
   initialMode = 'summary',
+  pendingLaunchKind = null,
+  onPendingLaunchConsumed,
   onSelectServer,
   onSelectClient,
   onSelectRun,
@@ -98,6 +181,8 @@ export function ExperimentWorkspacePanel({
   const startingExperimentIdRef = useRef<string | null>(null);
   const preLaunchRunIdRef = useRef<string | null>(null);
   const autoSelectedRunIdRef = useRef<string | null>(null);
+  const consumedPendingLaunchRef = useRef(false);
+  const handleLaunchRunRef = useRef<(launchKind: RunLaunchKind) => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (!experiment) {
@@ -351,56 +436,35 @@ export function ExperimentWorkspacePanel({
     setNotice(null);
 
     try {
-      let targetSteps = steps;
-      let forcedOpenMode: AuthorizeOpenMode | null = null;
-      if (launchKind === 'browser') {
-        forcedOpenMode = 'system_browser';
-      } else if (launchKind === 'copy_url') {
-        forcedOpenMode = 'copy_url';
-      }
-
-      if (forcedOpenMode !== null) {
-        targetSteps = applyAuthorizeOpenModeToSteps(steps, forcedOpenMode);
-      }
-
-      let activeExperiment: Experiment;
-      if (
-        experiment === null ||
-        isDirty ||
-        JSON.stringify(buildNormalizedSteps(targetSteps)) !== JSON.stringify(experiment.steps)
-      ) {
-        activeExperiment = await persistExperimentDraft(targetSteps);
-      } else {
-        activeExperiment = experiment;
-      }
-
-      const executionMode: ExecutionMode = launchKind === 'step_by_step' ? 'step_by_step' : 'auto';
-
-      startingExperimentIdRef.current = activeExperiment.id;
-      preLaunchRunIdRef.current = selectedRun?.id ?? null;
-      autoSelectedRunIdRef.current = null;
-
-      if (!isCreateMode) {
-        // Transition to Summary (Runs) mode so the user sees the live Run & waiting_callback banner.
-        setMode('summary');
-      }
-
-      const startedRun = await api.startRun({
-        experimentId: activeExperiment.id,
-        executionMode,
+      await executeExperimentLaunch({
+        isCreateMode,
+        existingExperiment: experiment,
+        steps,
+        launchKind,
+        needsPersist: (targetSteps) =>
+          isDirty ||
+          experiment === null ||
+          JSON.stringify(buildNormalizedSteps(targetSteps)) !== JSON.stringify(experiment.steps),
+        persistDraft: persistExperimentDraft,
+        onExperimentCreated,
+        onBeforeStartRun: (activeExperiment) => {
+          startingExperimentIdRef.current = activeExperiment.id;
+          preLaunchRunIdRef.current = selectedRun?.id ?? null;
+          autoSelectedRunIdRef.current = null;
+          // Transition to Summary (Runs) mode before awaiting startRun so live
+          // waiting_callback banners and Pause controls stay immediately accessible.
+          setMode('summary');
+        },
+        startRun: (args) => api.startRun(args),
+        onRunStarted: (startedRun) => {
+          onSelectRun(startedRun.id, startedRun);
+          if (autoSelectedRunIdRef.current !== startedRun.id) {
+            autoSelectedRunIdRef.current = startedRun.id;
+            onSelectStep(getDefaultSelectedTarget(startedRun));
+          }
+        },
+        onRunsChanged,
       });
-
-      if (isCreateMode) {
-        onExperimentCreated(activeExperiment, startedRun);
-        return;
-      }
-
-      onSelectRun(startedRun.id, startedRun);
-      if (autoSelectedRunIdRef.current !== startedRun.id) {
-        autoSelectedRunIdRef.current = startedRun.id;
-        onSelectStep(getDefaultSelectedTarget(startedRun));
-      }
-      await onRunsChanged();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -409,6 +473,17 @@ export function ExperimentWorkspacePanel({
       setLaunchingMode(null);
     }
   };
+
+  handleLaunchRunRef.current = handleLaunchRun;
+
+  useEffect(() => {
+    if (isCreateMode || !experiment || !pendingLaunchKind || consumedPendingLaunchRef.current) {
+      return;
+    }
+    consumedPendingLaunchRef.current = true;
+    onPendingLaunchConsumed?.();
+    void handleLaunchRunRef.current(pendingLaunchKind);
+  }, [isCreateMode, experiment, pendingLaunchKind, onPendingLaunchConsumed]);
 
   const isLaunching = launchingMode !== null;
   const isEditing = isCreateMode || mode === 'edit';

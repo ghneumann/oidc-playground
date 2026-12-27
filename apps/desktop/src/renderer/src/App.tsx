@@ -11,13 +11,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from './components/EmptyState.js';
 import { NoticeBanner } from './components/NoticeBanner.js';
 import { ClientEditor } from './features/clients/index.js';
-import { ExperimentWorkspacePanel } from './features/experiments/index.js';
+import { ExperimentWorkspacePanel, type RunLaunchKind } from './features/experiments/index.js';
 import { JwtScratchpadView, type RunInspectionTarget } from './features/inspector/index.js';
-import {
-  getDefaultSelectedTarget,
-  getNextRunHydrationState,
-  shouldSkipRunFetch,
-} from './features/runs/run-utils.js';
+import { getNextRunHydrationState, shouldSkipRunFetch } from './features/runs/run-utils.js';
 import { ServerEditor } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
@@ -57,7 +53,12 @@ export function App() {
 
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
+  const [pendingLaunch, setPendingLaunch] = useState<{
+    experimentId: string;
+    kind: RunLaunchKind;
+  } | null>(null);
   const hydratedRunIdRef = useRef<string | null>(null);
+  const skipInitialLoadForExperimentIdRef = useRef<string | null>(null);
 
   const handleSelectRun = useCallback((runId: string | null, liveRun?: Run) => {
     const transition = getNextRunHydrationState(runId, liveRun);
@@ -93,6 +94,8 @@ export function App() {
       setKeychainStatus(nextKeychain);
 
       if (!preserveSelection) {
+        skipInitialLoadForExperimentIdRef.current = null;
+        setPendingLaunch(null);
         setIsCreatingServer(false);
         setCreatingClientForServerId(null);
         setCreatingExperimentTarget(null);
@@ -135,6 +138,9 @@ export function App() {
 
   useEffect(() => {
     if (activeView === 'experiment' && selectedExperimentId) {
+      if (skipInitialLoadForExperimentIdRef.current === selectedExperimentId) {
+        return;
+      }
       void loadRunsForExperiment(selectedExperimentId);
     } else {
       setRuns([]);
@@ -234,6 +240,8 @@ export function App() {
   }, [experiments, creatingExperimentTarget]);
 
   const handleSelectServer = (serverId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setActiveView('server');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -246,6 +254,8 @@ export function App() {
   };
 
   const handleSelectClient = (serverId: string, clientId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -258,6 +268,8 @@ export function App() {
   };
 
   const handleSelectExperiment = (serverId: string, clientId: string, experimentId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setActiveView('experiment');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -270,6 +282,8 @@ export function App() {
   };
 
   const handleStartCreateServer = () => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setActiveView('server');
     setIsCreatingServer(true);
     setCreatingClientForServerId(null);
@@ -280,6 +294,8 @@ export function App() {
   };
 
   const handleStartCreateClient = (serverId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(serverId);
@@ -290,6 +306,8 @@ export function App() {
   };
 
   const handleStartCreateExperiment = (serverId: string, clientId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setWorkspaceError(null);
     setActiveView('experiment');
     setIsCreatingServer(false);
@@ -302,7 +320,10 @@ export function App() {
     setSelectedStepId(null);
   };
 
-  const handleExperimentCreated = (created: Experiment, initialRun?: Run) => {
+  const handleExperimentCreated = (
+    created: Experiment,
+    options?: { autoLaunchKind?: RunLaunchKind },
+  ) => {
     const parentClient = clients.find((c) => c.id === created.clientId) ?? null;
     const serverId =
       parentClient?.serverId ?? creatingExperimentTarget?.serverId ?? selectedServerId;
@@ -313,6 +334,10 @@ export function App() {
         : [...prev, created],
     );
     setCreatingExperimentTarget(null);
+    setRuns([]);
+    setSelectedRun(null);
+    setSelectedRunId(null);
+    setSelectedStepId(null);
 
     if (serverId) {
       setActiveView('experiment');
@@ -321,12 +346,12 @@ export function App() {
       setSelectedServerId(serverId);
       setSelectedClientId(created.clientId);
       setSelectedExperimentId(created.id);
-      if (initialRun) {
-        handleSelectRun(initialRun.id, initialRun);
-        setSelectedStepId(getDefaultSelectedTarget(initialRun));
+      if (options?.autoLaunchKind) {
+        skipInitialLoadForExperimentIdRef.current = created.id;
+        setPendingLaunch({ experimentId: created.id, kind: options.autoLaunchKind });
       } else {
-        setSelectedRunId(null);
-        setSelectedStepId(null);
+        skipInitialLoadForExperimentIdRef.current = null;
+        setPendingLaunch(null);
       }
     }
   };
@@ -384,6 +409,8 @@ export function App() {
   };
 
   const handleExperimentDeleted = (experimentId: string) => {
+    skipInitialLoadForExperimentIdRef.current = null;
+    setPendingLaunch(null);
     setExperiments((prev) => prev.filter((e) => e.id !== experimentId));
     setSelectedExperimentId(null);
     setSelectedRunId(null);
@@ -509,6 +536,14 @@ export function App() {
               runs={runs}
               selectedRun={selectedRun}
               selectedStepId={selectedStepId}
+              pendingLaunchKind={
+                pendingLaunch?.experimentId === selectedExperiment.id ? pendingLaunch.kind : null
+              }
+              onPendingLaunchConsumed={() =>
+                setPendingLaunch((prev) =>
+                  prev?.experimentId === selectedExperiment.id ? null : prev,
+                )
+              }
               onSelectServer={() => handleSelectServer(selectedServer.id)}
               onSelectClient={() => handleSelectClient(selectedServer.id, selectedClient.id)}
               onSelectRun={handleSelectRun}

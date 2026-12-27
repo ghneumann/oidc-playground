@@ -21,7 +21,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useId, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ActionMenu } from '../../components/ActionMenu.js';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { CopyButton } from '../../components/CopyButton.js';
@@ -31,6 +31,14 @@ import { StatusBadge } from '../../components/StatusBadge.js';
 import { api, getErrorMessage } from '../../lib/api.js';
 
 export type ClientViewMode = 'summary' | 'edit';
+
+export function shouldResetClientDraft(
+  mode: ClientViewMode,
+  syncedClientId: string | null,
+  nextClientId: string | null,
+): boolean {
+  return nextClientId !== syncedClientId || mode !== 'edit';
+}
 
 export interface ClientEditorProps {
   server: Server;
@@ -120,8 +128,14 @@ export function ClientEditor({
   const scopesInputId = useId();
   const secretInputId = useId();
   const plaintextOptInId = useId();
+  const syncedClientIdRef = useRef<string | null>(client?.id ?? null);
 
   useEffect(() => {
+    const nextClientId = client?.id ?? null;
+    if (!shouldResetClientDraft(mode, syncedClientIdRef.current, nextClientId)) {
+      return;
+    }
+    syncedClientIdRef.current = nextClientId;
     setName(client?.name ?? '');
     setClientId(client?.clientId ?? '');
     setTokenAuthMethod(client?.tokenAuthMethod ?? 'none');
@@ -130,7 +144,7 @@ export function ClientEditor({
     if (client === null) {
       setMode('edit');
     }
-  }, [client]);
+  }, [client, mode]);
 
   const isDirty = useMemo(() => {
     if (isCreateMode) {

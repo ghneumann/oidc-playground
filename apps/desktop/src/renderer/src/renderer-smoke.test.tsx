@@ -6,7 +6,7 @@ import { ConfirmModal } from './components/ConfirmModal.js';
 import { EmptyState } from './components/EmptyState.js';
 import { JsonViewer } from './components/JsonViewer.js';
 import { StatusBadge } from './components/StatusBadge.js';
-import { ClientEditor } from './features/clients/index.js';
+import { ClientEditor, shouldResetClientDraft } from './features/clients/index.js';
 import { ExperimentWorkspacePanel } from './features/experiments/index.js';
 import { JwtScratchpadView, RunInspectorPanel } from './features/inspector/index.js';
 import { RunTimelinePanel } from './features/runs/index.js';
@@ -283,7 +283,15 @@ describe('renderer UI smoke rendering', () => {
     expect(editHtml).toContain('client_secret_basic');
   });
 
-  it('renders sequential Experiment, NewExperimentModal, 3-column Runs, Inspector, and Settings cleanly', () => {
+  it('preserves unsaved ClientEditor draft fields when updating the same client in edit mode', () => {
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, SAMPLE_CLIENT.id)).toBe(false);
+    expect(shouldResetClientDraft('summary', SAMPLE_CLIENT.id, SAMPLE_CLIENT.id)).toBe(true);
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, 'other-client-id')).toBe(true);
+    expect(shouldResetClientDraft('edit', SAMPLE_CLIENT.id, null)).toBe(true);
+    expect(shouldResetClientDraft('edit', null, SAMPLE_CLIENT.id)).toBe(true);
+  });
+
+  it('renders full-page Experiment creation, 3-column Runs, Inspector, and Settings cleanly', () => {
     const settingsHtml = renderToStaticMarkup(
       <SettingsView
         keychainStatus={KEYCHAIN_UNAVAILABLE}
