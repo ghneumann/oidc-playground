@@ -14,7 +14,7 @@ import { ClientEditor } from './features/clients/index.js';
 import { ExperimentWorkspacePanel, type RunLaunchKind } from './features/experiments/index.js';
 import { JwtScratchpadView, type RunInspectionTarget } from './features/inspector/index.js';
 import { getNextRunHydrationState, shouldSkipRunFetch } from './features/runs/run-utils.js';
-import { ServerEditor } from './features/servers/index.js';
+import { ServerEditor, applyServerUpdatedEvent } from './features/servers/index.js';
 import { SettingsView } from './features/settings/index.js';
 import {
   type ActiveWorkspaceView,
@@ -57,6 +57,7 @@ export function App() {
     experimentId: string;
     kind: RunLaunchKind;
   } | null>(null);
+  const [pendingDiscoverServerId, setPendingDiscoverServerId] = useState<string | null>(null);
   const hydratedRunIdRef = useRef<string | null>(null);
   const skipInitialLoadForExperimentIdRef = useRef<string | null>(null);
 
@@ -96,6 +97,7 @@ export function App() {
       if (!preserveSelection) {
         skipInitialLoadForExperimentIdRef.current = null;
         setPendingLaunch(null);
+        setPendingDiscoverServerId(null);
         setIsCreatingServer(false);
         setCreatingClientForServerId(null);
         setCreatingExperimentTarget(null);
@@ -211,6 +213,20 @@ export function App() {
     };
   }, [selectedExperimentId, selectedRunId]);
 
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = api.onServerUpdated(({ server }) => {
+        setServers((prev) => applyServerUpdatedEvent(prev, server));
+      });
+    } catch {
+      // Preload bridge unavailable in headless test environments.
+    }
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
   const selectedServer = useMemo(
     () => servers.find((s) => s.id === selectedServerId) ?? null,
     [servers, selectedServerId],
@@ -242,6 +258,7 @@ export function App() {
   const handleSelectServer = (serverId: string) => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setActiveView('server');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -256,6 +273,7 @@ export function App() {
   const handleSelectClient = (serverId: string, clientId: string) => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -270,6 +288,7 @@ export function App() {
   const handleSelectExperiment = (serverId: string, clientId: string, experimentId: string) => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setActiveView('experiment');
     setIsCreatingServer(false);
     setCreatingClientForServerId(null);
@@ -284,6 +303,7 @@ export function App() {
   const handleStartCreateServer = () => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setActiveView('server');
     setIsCreatingServer(true);
     setCreatingClientForServerId(null);
@@ -296,6 +316,7 @@ export function App() {
   const handleStartCreateClient = (serverId: string) => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setActiveView('client');
     setIsCreatingServer(false);
     setCreatingClientForServerId(serverId);
@@ -308,6 +329,7 @@ export function App() {
   const handleStartCreateExperiment = (serverId: string, clientId: string) => {
     skipInitialLoadForExperimentIdRef.current = null;
     setPendingLaunch(null);
+    setPendingDiscoverServerId(null);
     setWorkspaceError(null);
     setActiveView('experiment');
     setIsCreatingServer(false);
@@ -356,11 +378,12 @@ export function App() {
     }
   };
 
-  const handleServerCreated = (created: Server) => {
+  const handleServerCreated = (created: Server, options?: { autoDiscover?: boolean }) => {
     setServers((prev) => [...prev, created]);
     setIsCreatingServer(false);
     setSelectedServerId(created.id);
     setActiveView('server');
+    setPendingDiscoverServerId(options?.autoDiscover ? created.id : null);
   };
 
   const handleServerUpdated = (updated: Server) => {
@@ -368,6 +391,7 @@ export function App() {
   };
 
   const handleServerDeleted = (serverId: string) => {
+    setPendingDiscoverServerId((prev) => (prev === serverId ? null : prev));
     const removedClientIds = new Set(
       clients.filter((c) => c.serverId === serverId).map((c) => c.id),
     );
@@ -573,6 +597,10 @@ export function App() {
               server={selectedServer}
               clients={clients.filter((c) => c.serverId === selectedServer.id)}
               experimentCountsByClientId={experimentCountsByClientId}
+              autoDiscover={pendingDiscoverServerId === selectedServer.id}
+              onAutoDiscoverConsumed={() =>
+                setPendingDiscoverServerId((prev) => (prev === selectedServer.id ? null : prev))
+              }
               onCreated={handleServerCreated}
               onUpdated={handleServerUpdated}
               onDeleted={handleServerDeleted}

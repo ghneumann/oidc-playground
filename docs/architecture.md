@@ -45,6 +45,8 @@ Represents an OAuth 2.0 / OIDC Authorization Server (Issuer / IdP):
 
 Effective endpoints are computed by overlaying `endpointsOverride` on top of `discoveryJson`, tracking the source (`discovered` | `overridden` | `missing`) for each endpoint.
 
+Optional pre-fetched `discoveryJson` and `discoveryFetchedAt` can be persisted atomically during `servers:create`. On update, changing `issuerUrl` clears cached `discoveryJson`/`discoveryFetchedAt` unless replacement discovery metadata is provided, and changing the effective `jwks_uri` clears cached `jwksJson`/`jwksFetchedAt` (keeping cached JWKS intact when an explicit `endpointsOverride.jwks_uri` preserves the same effective `jwks_uri`).
+
 ### 2.2 Client
 Belongs to a `Server`:
 - `id`: string (UUID)
@@ -250,7 +252,7 @@ Rules:
 
 - Detects compact JWS (3 dot-separated base64url segments) vs. opaque token strings.
 - Decodes Header and Payload; formats numeric timestamp claims (`exp`, `iat`, `nbf`, `auth_time`) with live expiry countdown in UI.
-- Verifies cryptographic signature using `jose` (`createLocalJWKSet` + `jwtVerify`) against the Server's cached JWKS (auto-fetching if missing and retrying once on unknown `kid`).
+- Verifies cryptographic signature using `jose` (`createLocalJWKSet` + `jwtVerify`) against the Server's cached JWKS (auto-fetching if missing and retrying once on unknown `kid`, only when an effective `jwks_uri` exists). Never implicitly triggers OIDC Discovery; if `jwks_uri` is missing, returns an actionable `skipped` signature check instructing the user to fetch discovery or configure a `jwks_uri` override. Emits `server:updated` whenever JWKS is auto-fetched or refreshed.
 - Explicit OIDC Claim Validation Checklist (each returns `pass | warn | fail | skipped` + detail message):
   - `signature` (JWKS match + `kid` + `alg`)
   - `iss` (matches Server `issuerUrl`)
@@ -267,20 +269,20 @@ Rules:
 
 All renderer ↔ main communication passes through a strictly typed `IpcContract` exposed as `window.oidcApi`:
 
-- **Servers**: `servers:list`, `servers:get`, `servers:create`, `servers:update`, `servers:delete`, `servers:discover`, `servers:fetchJwks`
+- **Servers**: `servers:list`, `servers:get`, `servers:create`, `servers:update`, `servers:delete`, `servers:discover`, `servers:previewDiscovery`, `servers:fetchJwks`
 - **Clients**: `clients:list`, `clients:get`, `clients:create`, `clients:update`, `clients:delete`, `clients:revealSecret`
 - **Experiments**: `experiments:list`, `experiments:get`, `experiments:create`, `experiments:update`, `experiments:delete`, `experiments:duplicate`
 - **Runs**: `runs:list`, `runs:get`, `runs:start`, `runs:stepNext`, `runs:continue`, `runs:pause`, `runs:delete`, `runs:appendStep`, `runs:updatePendingStep`, `runs:removePendingStep`
 - **Inspector**: `inspector:inspectJwt`
 - **Settings & Workspace**: `settings:getKeychainStatus`, `workspace:export`, `workspace:import`
 - **System**: `system:openExternal`, `system:copyToClipboard`
-- **Push Events (main → renderer)**: `run:updated`
+- **Push Events (main → renderer)**: `run:updated`, `server:updated`
 
 ---
 
 ## 9. Desktop UI Layout (Unified Summary/Edit, 2-Level Sidebar & 3-Column Run Debugger)
 
-See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-and-run-ux.md) and [`docs/decisions/007-unified-summary-edit-and-flat-sidebar.md`](./decisions/007-unified-summary-edit-and-flat-sidebar.md) for the accepted UX rationale.
+See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-and-run-ux.md), [`docs/decisions/007-unified-summary-edit-and-flat-sidebar.md`](./decisions/007-unified-summary-edit-and-flat-sidebar.md), and [`docs/decisions/008-explicit-discovery-and-auto-managed-jwks.md`](./decisions/008-explicit-discovery-and-auto-managed-jwks.md) for the accepted UX rationale.
 
 1. **Active-Server Scoped Sidebar & `ServerSelectorDialog` (`features/workspace`)**:
    - Full-width `h-14` top server switcher opens a searchable **`ServerSelectorDialog`** (with `+ New Server`).
@@ -289,7 +291,7 @@ See [`docs/decisions/005-experiment-and-run-ux.md`](./decisions/005-experiment-a
    - Pinned **JWT Scratchpad** and **Settings** links at the bottom in both expanded and collapsed states; keyring status lives in Settings and the Client Secret plaintext opt-in flow (no sidebar keyring banner).
 2. **Unified `PageHeader`, `ActionMenu` & Summary / Edit Views (`components/`, `features/servers`, `features/clients`, `features/settings`, `features/inspector`)**:
    - Every top-level view (Server, Client, Experiment, JWT Scratchpad, Settings) shares a full-bleed `h-14` **`PageHeader`** (aligned with the sidebar top bar) with clickable parent breadcrumbs, mode/status badges (`New`, `Editing`, `Unsaved`), primary operational actions, and a keyboard-accessible `•••` **`ActionMenu`** for entity-wide lifecycle/destructive actions (`Duplicate`, `Delete`).
-   - **Server view**: lands on **Summary** (overview, endpoints, clients list, and read-only Discovery & JWKS JSON tabs outside `<form>`) with 1-click **Edit** mode (Issuer URL, "Fetch Discovery", overridden endpoints, `allowInsecureTls`).
+   - **Server view**: lands on **Summary** (`PageHeader` with only `Edit` + `•••`; unconfigured-endpoints setup banner when neither `authorization_endpoint` nor `token_endpoint` is configured; 2-row read-only Overview card with full-width Issuer URL above even `Discovery | JWKS | TLS` columns; flat 7-endpoint table showing struck-through `Discovered:` URLs beneath overrides; symmetric **Discovery JSON** and **JWKS JSON** contextual bars with plain URL, `Last fetched` metadata, and `Fetch`/`Refresh` actions, plus **Cached Keys** summary in JWKS JSON and live `server:updated` sync; and child clients list). Unified **Create / Edit** mode (`ServerFormView`) shows **Server Identity & Connection** (derived `/.well-known/openid-configuration` preview, per-server `allowInsecureTls`) and **Endpoints (Discovery & Overrides)** (flat 7-endpoint table with live source badges, inline `Fetch Discovery` / `Re-fetch Discovery` preview via `servers:previewDiscovery`, stale-cache warnings in Edit mode, and `Create & Discover` alongside `Create Server` when discovery has not been previewed).
    - **Client view**: lands on **Summary** (configuration overview, secret reveal/clear with keychain status, experiments list) with 1-click **Edit** mode (`client_id`, secret input + explicit plaintext opt-in fallback if keyring unavailable, `tokenAuthMethod`, `redirect_uri`, default scopes).
 3. **Experiment Summary (`Runs`) & Full-Page Create / Edit (`features/experiments`, `features/runs`, `features/inspector`)**:
    - **Summary (`Runs`) default mode**: `PageHeader` displays clickable `Server › Client` breadcrumbs, **`Edit`** button, primary **`Run ▾`** split button (`Run All (Browser)`, `Run & Copy URL (Incognito)`, `Run Step-by-Step`), and `•••` menu (`Duplicate Experiment`, `Delete Experiment`).
